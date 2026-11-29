@@ -214,6 +214,7 @@ function Conteudo() {
   const [editando, setEditando] = useState(false)
   const [form, setForm] = useState<Record<string, string>>({})
   const [salvando, setSalvando] = useState(false)
+  const [salvoMsg, setSalvoMsg] = useState('')
 
   const carregar = useCallback(async () => {
     setLoading(true); setErro('')
@@ -283,7 +284,7 @@ function Conteudo() {
       const r = await fetch('/api/precificar-mkt/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(novo) })
       const d = await r.json().catch(() => ({}))
       if (!r.ok) { setErro(d.error ?? 'Não foi possível salvar os parâmetros.'); return }
-      setCfg(d); setEditando(false)
+      setCfg(d); setEditando(false); setSalvoMsg(`Parâmetros salvos. Imposto: ${(d.imposto * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% (vale para loja, site e marketplaces).`); setTimeout(() => setSalvoMsg(''), 6000)
     } catch { setErro('Falha de conexão ao salvar os parâmetros.') }
     finally { setSalvando(false) }
   }
@@ -303,6 +304,7 @@ function Conteudo() {
       </div>
 
       {erro && <Alert type="error">{erro}</Alert>}
+      {salvoMsg && <Alert type="success">{salvoMsg}</Alert>}
 
       <div className="flex items-start gap-3 rounded-xl border border-rdb-200 bg-rdb-50 px-4 py-3 text-sm text-tinta">
         <Megaphone size={16} className="text-rdb-700 mt-0.5 shrink-0" />

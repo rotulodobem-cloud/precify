@@ -45,6 +45,7 @@ function PrecificarContent() {
   const [editando, setEditando] = useState(false)
   const [form, setForm] = useState<Record<string, string>>({})
   const [salvando, setSalvando] = useState(false)
+  const [salvoMsg, setSalvoMsg] = useState('')
 
   const carregar = useCallback(async (atualizar = false) => {
     setLoading(true); setErro('')
@@ -112,7 +113,7 @@ function PrecificarContent() {
       const r = await fetch('/api/precificar/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
       const d = await r.json().catch(() => ({}))
       if (!r.ok) { setErro(d.error ?? 'Não foi possível salvar os parâmetros.'); return }
-      setConfig(d); setEditando(false)
+      setConfig(d); setEditando(false); setSalvoMsg(`Parâmetros salvos. Imposto: ${(d.imposto * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% (vale para loja, site e marketplaces).`); setTimeout(() => setSalvoMsg(''), 6000)
     } catch { setErro('Falha de conexão ao salvar os parâmetros.') }
     finally { setSalvando(false) }
   }
@@ -132,6 +133,7 @@ function PrecificarContent() {
       </div>
 
       {erro && <Alert type="error">{erro}</Alert>}
+      {salvoMsg && <Alert type="success">{salvoMsg}</Alert>}
       {aviso && <Alert type="warning">{aviso} Sem ela, o preço atual e a curva ABC ficam em branco; a simulação funciona normalmente.</Alert>}
 
       {editando && (

@@ -3,7 +3,7 @@
 // na tela onde é usado; aqui ficam os valores de hoje e o caminho até lá.
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Store, Leaf, CreditCard, KeyRound, ShoppingBag, ArrowRight } from 'lucide-react'
+import { Store, Leaf, CreditCard, KeyRound, ShoppingBag, ArrowRight, Landmark, Check } from 'lucide-react'
 import { Spinner } from '@/components/ui'
 import type { ConfigLoja } from '@/lib/precificacaoLoja'
 import type { ConfigMkt } from '@/lib/precificacaoMkt'
@@ -43,12 +43,33 @@ export default function ConfiguracoesPage() {
   const [loja, setLoja] = useState<ConfigLoja | null>(null)
   const [mkt, setMkt] = useState<ConfigMkt | null>(null)
   const [carregando, setCarregando] = useState(true)
+  const [impostoTxt, setImpostoTxt] = useState('')
+  const [salvandoImp, setSalvandoImp] = useState(false)
+  const [msgImp, setMsgImp] = useState<{ ok: boolean; texto: string } | null>(null)
+
+  const salvarImposto = async () => {
+    const v = parseFloat(impostoTxt.replace(',', '.'))
+    if (!Number.isFinite(v) || v <= 0 || v > 50) { setMsgImp({ ok: false, texto: 'Digite a porcentagem, por exemplo 8,5.' }); return }
+    setSalvandoImp(true); setMsgImp(null)
+    try {
+      const r = await fetch('/api/configuracao/imposto', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imposto: v / 100 }) })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok) { setMsgImp({ ok: false, texto: d.error ?? 'Não foi possível salvar.' }); return }
+      setLoja(l => (l ? { ...l, imposto: d.imposto } : l))
+      setMkt(m => (m ? { ...m, imposto: d.imposto } : m))
+      setMsgImp({ ok: true, texto: `Salvo: ${pct(d.imposto)} em loja, site, marketplaces e plataformas.` })
+    } catch { setMsgImp({ ok: false, texto: 'Sem conexão com o servidor. Tente de novo.' }) }
+    finally { setSalvandoImp(false) }
+  }
 
   useEffect(() => {
     Promise.all([
       fetch('/api/precificar/config').then(r => (r.ok ? r.json() : null)).catch(() => null),
       fetch('/api/precificar-mkt/config').then(r => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([l, m]) => { setLoja(l); setMkt(m) }).finally(() => setCarregando(false))
+    ]).then(([l, m]) => {
+      setLoja(l); setMkt(m)
+      if (l?.imposto != null) setImpostoTxt(String(+(l.imposto * 100).toFixed(4)).replace('.', ','))
+    }).finally(() => setCarregando(false))
   }, [])
 
   return (
@@ -59,6 +80,28 @@ export default function ConfiguracoesPage() {
       </div>
 
       {carregando && <div className="flex items-center gap-2 text-sm text-tinta-fraca"><Spinner size={14} /> Carregando os valores de hoje…</div>}
+
+      <section className="card p-5 border-2 border-rdb-300">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-lg bg-rdb-50 text-rdb-700 flex items-center justify-center shrink-0"><Landmark size={17} /></div>
+          <div className="flex-1">
+            <h2 className="font-semibold text-tinta">Imposto (Simples Nacional)</h2>
+            <p className="text-sm text-tinta-fraca mt-0.5">Um valor só para a empresa. Vale para loja física, site, marketplaces e plataformas.</p>
+            <div className="flex items-center gap-2 mt-3 flex-wrap">
+              <div className="flex items-center gap-1">
+                <input className="inp w-24 text-right text-lg font-semibold" inputMode="decimal" value={impostoTxt}
+                  onChange={e => { setImpostoTxt(e.target.value); setMsgImp(null) }}
+                  onKeyDown={e => { if (e.key === 'Enter') salvarImposto() }} />
+                <span className="text-lg font-semibold text-tinta">%</span>
+              </div>
+              <button className="btn-primary" onClick={salvarImposto} disabled={salvandoImp || carregando}>
+                {salvandoImp ? <Spinner size={13} /> : <Check size={14} />} Salvar imposto
+              </button>
+            </div>
+            {msgImp && <p className={`text-sm mt-2 font-medium ${msgImp.ok ? 'text-ok' : 'text-perigo'}`}>{msgImp.texto}</p>}
+          </div>
+        </div>
+      </section>
 
       <div className="grid gap-4 md:grid-cols-2">
         <Bloco icone={Store} titulo="Margens da loja física e do site"

@@ -2,6 +2,7 @@
 // (uma linha por parâmetro, chave "precificar_<nome>"). Só roda no servidor.
 import db from '@/lib/db'
 import { CONFIG_LOJA_PADRAO, type ConfigLoja } from '@/lib/precificacaoLoja'
+import { sincronizarImposto } from '@/lib/imposto'
 
 const PREFIXO = 'precificar_'
 const CHAVES = Object.keys(CONFIG_LOJA_PADRAO) as (keyof ConfigLoja)[]
@@ -18,8 +19,10 @@ export async function lerConfigLoja(): Promise<ConfigLoja> {
 }
 
 export async function salvarConfigLoja(novo: Partial<Record<keyof ConfigLoja, unknown>>): Promise<ConfigLoja> {
+  // o imposto é um só para a empresa: vale também nos marketplaces e nas plataformas
+  if ('imposto' in novo) await sincronizarImposto(Number(novo.imposto))
   for (const chave of CHAVES) {
-    if (!(chave in novo)) continue
+    if (!(chave in novo) || chave === 'imposto') continue
     const v = Number(novo[chave])
     // percentuais ficam entre 0 e 90%; valores em reais não podem ser negativos
     const ehPct = !chave.startsWith('emb') && chave !== 'etiquetaExtra'

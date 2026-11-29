@@ -2,6 +2,7 @@
 // da tabela Configuracao (chave "mkt_config"). Só roda no servidor.
 import db from '@/lib/db'
 import { CONFIG_MKT_PADRAO, CAMPOS_CONFIG_MKT, gravarCampo, type ConfigMkt } from '@/lib/precificacaoMkt'
+import { sincronizarImposto } from '@/lib/imposto'
 
 const CHAVE = 'mkt_config'
 const CAMPOS = CAMPOS_CONFIG_MKT.flatMap(g => g.campos)
@@ -36,5 +37,7 @@ export async function salvarConfigMkt(novo: unknown): Promise<ConfigMkt> {
     update: { valor },
     create: { chave: CHAVE, valor, descricao: 'Precificação de marketplaces' },
   })
+  // o imposto é um só para a empresa: vale também na loja, no site e nas plataformas
+  await sincronizarImposto(cfg.imposto)
   return cfg
 }

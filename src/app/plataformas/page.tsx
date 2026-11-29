@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState, useCallback } from 'react'
 import { Plus, Pencil, Trash2 } from 'lucide-react'
+import Link from 'next/link'
 import { Modal, Alert, Spinner } from '@/components/ui'
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`
@@ -19,16 +20,20 @@ export default function PlataformasPage() {
   const load = useCallback(async () => { setLoading(true); const r = await fetch('/api/plataformas'); setPlats(await r.json()); setLoading(false) }, [])
   useEffect(() => { load() }, [load])
 
-  const openAdd = () => { setForm(empty); setEditing(null); setError(''); setModal(true) }
+  const openAdd = () => { setForm({ ...empty, impostoPct: String(plats[0]?.impostoPct ?? 0.087) }); setEditing(null); setError(''); setModal(true) }
   const openEdit = (p: Plataforma) => {
     setForm({ nome: p.nome, slug: p.slug, comissaoPct: String(p.comissaoPct), taxaFixa: String(p.taxaFixa), custoFrete: String(p.custoFrete), custoColeta: String(p.custoColeta), custoEmbalagem: String(p.custoEmbalagem), impostoPct: String(p.impostoPct), corHex: p.corHex, observacoes: p.observacoes ?? '' })
     setEditing(p.id); setError(''); setModal(true)
   }
   const save = async () => {
-    setSaving(true)
-    const r = await fetch(editing ? `/api/plataformas/${editing}` : '/api/plataformas', { method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
-    if (!r.ok) { const d = await r.json(); setError(d.error ?? 'Erro'); setSaving(false); return }
-    setModal(false); load(); setSaving(false)
+    setSaving(true); setError('')
+    try {
+      const r = await fetch(editing ? `/api/plataformas/${editing}` : '/api/plataformas', { method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
+      if (!r.ok) { const d = await r.json().catch(() => ({})); setError(d.error ?? `Não foi possível salvar (erro ${r.status}).`); return }
+      setModal(false); load()
+    } catch {
+      setError('Sem conexão com o servidor. Tente de novo.')
+    } finally { setSaving(false) }
   }
   const f = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm(p => ({ ...p, [k]: e.target.value }))
   const remover = async (p: Plataforma) => {
@@ -40,7 +45,7 @@ export default function PlataformasPage() {
 
   // Simulação de preço com custo R$10
   const sim = (com: string, imp: string) => {
-    const c = parseFloat(com) || 0; const i = parseFloat(imp) || 0
+    const c = parseFloat(com.replace(',', '.')) || 0; const i = parseFloat(imp.replace(',', '.')) || 0
     return [0.20, 0.25, 0.30].map(m => {
       const d = 1 - c - i - m; return d > 0 ? (10 / d).toFixed(2) : '—'
     })
@@ -94,15 +99,18 @@ export default function PlataformasPage() {
             <div><label className="lbl">Slug *</label><input className="inp" value={form.slug} onChange={f('slug')} placeholder="ml" /></div>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="lbl">Comissão (0.14 = 14%) *</label><input className="inp" type="number" step="0.001" value={form.comissaoPct} onChange={f('comissaoPct')} placeholder="0.14" /></div>
-            <div><label className="lbl">Imposto s/ receita</label><input className="inp" type="number" step="0.001" value={form.impostoPct} onChange={f('impostoPct')} /></div>
+            <div><label className="lbl">Comissão (0.14 = 14%) *</label><input className="inp" inputMode="decimal" value={form.comissaoPct} onChange={f('comissaoPct')} placeholder="0,14" /></div>
+            <div><label className="lbl">Imposto s/ receita</label>
+              <div className="inp bg-gray-50 text-gray-600">{(parseFloat(form.impostoPct) * 100 || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%</div>
+              <p className="text-[11px] text-gray-500 mt-1">Um só para a empresa. Para mudar, vá em <Link href="/configuracoes" className="underline text-rdb-700">Configurações</Link>.</p>
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="lbl">Taxa fixa R$</label><input className="inp" type="number" step="0.01" value={form.taxaFixa} onChange={f('taxaFixa')} /></div>
-            <div><label className="lbl">Frete médio R$</label><input className="inp" type="number" step="0.01" value={form.custoFrete} onChange={f('custoFrete')} /></div>
+            <div><label className="lbl">Taxa fixa R$</label><input className="inp" inputMode="decimal" value={form.taxaFixa} onChange={f('taxaFixa')} /></div>
+            <div><label className="lbl">Frete médio R$</label><input className="inp" inputMode="decimal" value={form.custoFrete} onChange={f('custoFrete')} /></div>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="lbl">Custo embalagem R$</label><input className="inp" type="number" step="0.01" value={form.custoEmbalagem} onChange={f('custoEmbalagem')} placeholder="0,60" /></div>
+            <div><label className="lbl">Custo embalagem R$</label><input className="inp" inputMode="decimal" value={form.custoEmbalagem} onChange={f('custoEmbalagem')} placeholder="0,60" /></div>
             <div><label className="lbl">Cor hex</label><input className="inp h-9 p-0.5 cursor-pointer" type="color" value={form.corHex} onChange={f('corHex')} /></div>
           </div>
           {form.comissaoPct && (
