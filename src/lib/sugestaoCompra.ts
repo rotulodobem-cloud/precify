@@ -90,7 +90,9 @@ export function calcularGiro(e: EntradaGiro): ResultadoGiro {
   let status: StatusGiro
   if (vendaDia <= 0) status = saldo > 0 ? 'parado' : 'sem_venda'
   else if (coberturaAtual! <= e.prazoDias) status = 'urgente'
-  else if (sugestao > 0 && coberturaAtual! < e.prazoDias + e.coberturaDias / 2) status = 'comprar'
+  // acaba dentro do período escolhido: entra na compra (antes só entrava se acabasse
+  // na primeira metade, e o resto ficava escondido como "coberto")
+  else if (sugestao > 0) status = 'comprar'
   else if (coberturaAtual! > DIAS_PARADO) status = 'parado'
   else status = 'ok'
 

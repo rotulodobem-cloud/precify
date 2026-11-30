@@ -66,7 +66,9 @@ export default function SugestaoCompras({ onAdicionar }: { onAdicionar: (itens: 
   useEffect(() => { carregar() }, [carregar])
 
   const itens = dados?.itens ?? []
-  const fornDe = (i: ItemSug) => fornEdit[i.sku] ?? i.fornecedorPadrao
+  // com o filtro de fornecedor, o pedido vai para ele (se ele já vendeu esse produto)
+  const vendePor = (i: ItemSug, f: string) => i.fornecedorPadrao === f || i.fornecedores.some(x => x.nome === f)
+  const fornDe = (i: ItemSug) => fornEdit[i.sku] ?? (fornFiltro && vendePor(i, fornFiltro) ? fornFiltro : i.fornecedorPadrao)
   const precoDe = (i: ItemSug) => i.fornecedores.find(f => f.nome === fornDe(i))?.preco ?? i.custoRef
   const qtdDe = (i: ItemSug) => { const v = qtdEdit[i.sku]; return v != null ? (parseFloat(v.replace(',', '.')) || 0) : i.sugestao }
 
@@ -76,13 +78,14 @@ export default function SugestaoCompras({ onAdicionar }: { onAdicionar: (itens: 
     return { urg: urg.length, valorUrg: valor(urg), com: com.length, valorCom: valor(com), par: par.length, valorPar: par.reduce((s, i) => s + i.valorParado, 0) }
   }, [itens])
 
-  const fornecedores = useMemo(() => [...new Set(itens.map(i => i.fornecedorPadrao).filter(Boolean))].sort(), [itens])
+  const fornecedores = useMemo(() => [...new Set(itens.flatMap(i => [i.fornecedorPadrao, ...i.fornecedores.map(f => f.nome)]).filter(Boolean))].sort(), [itens])
 
   const visiveis = useMemo(() => {
     const b = busca.trim().toLowerCase()
     return itens
-      .filter(i => !!b || visao === 'todos' || i.status === visao)
-      .filter(i => !fornFiltro || (fornEdit[i.sku] ?? i.fornecedorPadrao) === fornFiltro)
+      // com fornecedor escolhido, mostra tudo o que precisa comprar dele, de qualquer cartão
+      .filter(i => !!b || visao === 'todos' || (fornFiltro ? (visao === 'parado' ? i.status === 'parado' : i.sugestao > 0) : i.status === visao))
+      .filter(i => !fornFiltro || vendePor(i, fornFiltro))
       .filter(i => !b || i.sku.toLowerCase().includes(b) || i.nome.toLowerCase().includes(b))
       // urgente/comprar: primeiro o que mais pesa no caixa e na venda; parado: mais dinheiro preso
       .sort((a, b2) => visao === 'parado' ? b2.valorParado - a.valorParado
@@ -159,6 +162,9 @@ export default function SugestaoCompras({ onAdicionar }: { onAdicionar: (itens: 
       </div>
 
       {erro && <Alert type="error">{erro}</Alert>}
+      {fornFiltro && visao !== 'parado' && !busca.trim() && (
+        <Alert type="info">Mostrando tudo o que precisa comprar de <b>{fornFiltro}</b> para {cobertura} dias, inclusive produtos em que a última compra foi de outro fornecedor. Ao adicionar, o pedido vai para {fornFiltro}.</Alert>
+      )}
       {dados && (
         <p className="text-xs text-gray-500">
           Estoque do Bling fotografado em {dados.fotoEstoque ? new Date(dados.fotoEstoque + 'T12:00:00').toLocaleDateString('pt-BR') : '—'} · vendas das últimas 13 semanas em todos os canais
