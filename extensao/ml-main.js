@@ -7,6 +7,21 @@
   var ML = window.PrecifyML
   var ultimaAssinatura = ''
   var espera = null
+  var sugestoes = {}   // termo → lista (ou 'pedindo')
+
+  // As mesmas sugestões que a barra de busca mostra. Uma chamada por termo que você abriu, nunca em série.
+  function pedirSugestoes(termo) {
+    if (!termo || sugestoes[termo]) return
+    sugestoes[termo] = 'pedindo'
+    fetch('https://http2.mlstatic.com/resources/sites/MLB/autosuggest?showFilters=true&limit=10&api_version=2&q=' + encodeURIComponent(termo), { credentials: 'omit' })
+      .then(function (r) { return r.ok ? r.json() : null })
+      .then(function (j) {
+        var lista = j && Array.isArray(j.suggested_queries) ? j.suggested_queries.map(function (s) { return s && typeof s.q === 'string' ? s.q : null }).filter(Boolean) : []
+        sugestoes[termo] = lista
+        if (lista.length) agendar()
+      })
+      .catch(function () { sugestoes[termo] = [] })
+  }
 
   function txt(el) { return el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : '' }
 
@@ -66,7 +81,8 @@
     var campo = document.querySelector('input.nav-search-input, input[name="as_word"]')
     var termo = (campo && campo.value ? campo.value : decodeURIComponent(location.pathname.split('/')[1] || '').replace(/-/g, ' ')).trim()
     var total = ML.numeroBr((txt(document.querySelector('.ui-search-search-result__quantity-results')).match(/[\d.]+/) || [null])[0])
-    return { tipo: 'busca', canal: 'ml', termo: termo, total: total, cards: cards.length, itens: itens }
+    pedirSugestoes(termo)
+    return { tipo: 'busca', canal: 'ml', termo: termo, total: total, cards: cards.length, itens: itens, sugestoes: Array.isArray(sugestoes[termo]) && sugestoes[termo].length ? sugestoes[termo] : null }
   }
 
   function lerPaginaAnuncio() {
@@ -88,7 +104,7 @@
   function ler() {
     var pacote = ehPaginaDeAnuncio() ? lerPaginaAnuncio() : lerBusca()
     if (!pacote) return
-    var assinatura = location.pathname + '|' + pacote.tipo + '|' + pacote.cards + '|' + pacote.itens.map(function (x) { return x.codigo + ':' + x.preco }).join(',')
+    var assinatura = location.pathname + '|' + pacote.tipo + '|' + pacote.cards + '|' + (pacote.sugestoes ? pacote.sugestoes.length : 0) + '|' + pacote.itens.map(function (x) { return x.codigo + ':' + x.preco }).join(',')
     if (assinatura === ultimaAssinatura) return
     ultimaAssinatura = assinatura
     pacote.__precify = 'concorrentes'

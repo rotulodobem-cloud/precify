@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Precify Concorrentes",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Mostra, nas buscas da Shopee e do Mercado Livre, quanto os concorrentes vendem e quanto sobraria para a Rótulo do Bem naquele preço. Lê só a página que você abriu.",
   "permissions": ["storage"],
   "host_permissions": ["https://precify-production.up.railway.app/*"],

@@ -18,6 +18,7 @@ const links = [
   { divider: true,           label: 'Marketplaces' },
   { href: '/painel-marketplaces', label: 'Painel', icon: Store },
   { href: '/precificar-marketplaces', label: 'Precificar', icon: Leaf },
+  { href: '/palavras-chave', label: 'Palavras-chave',  icon: Search },
   { href: '/frete',          label: 'Frete ML',        icon: Truck },
   { divider: true,           label: 'Cadastros' },
   { href: '/produtos',       label: 'Produtos',        icon: Package },

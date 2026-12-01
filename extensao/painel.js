@@ -65,6 +65,8 @@
     td.tit { white-space: normal; max-width: 290px; } td.tit a { color: #1f2a22; text-decoration: none; font-weight: 600; } td.tit a:hover { text-decoration: underline; }
     .loja { color: #7a867e; font-size: 11px; } .ad { background: #e0a800; color: #fff; border-radius: 4px; padding: 0 4px; font-size: 10px; font-weight: 700; }
     .sobra { font-weight: 700; border-radius: 6px; padding: 2px 6px; cursor: pointer; display: inline-block; }
+    tr.meu td { background: #fffbe0; } .voce { background: #055E2B; color: #fff; border-radius: 4px; padding: 0 4px; font-size: 10px; font-weight: 700; }
+    .sug a { color: #055E2B; margin-right: 8px; white-space: nowrap; }
     .VERDE { background: #e3f3e6; color: #0b6b2f; } .AMARELO { background: #fff3cd; color: #7a5b00; } .VERMELHO { background: #fde2df; color: #a1261b; }
     .mini { color: #7a867e; font-size: 11px; cursor: pointer; text-decoration: underline; }
     .rodape { padding: 6px 12px; color: #7a867e; font-size: 11px; border-top: 1px solid #edf2e8; }
@@ -77,7 +79,7 @@
     const L = estado.leitura
     if (!L || !L.itens.length) return
     estado.carregando = true; desenhar()
-    const r = await pedir({ tipo: 'leituras', corpo: { canal: L.canal, origem: L.tipo, termo: L.termo, total: L.total, itens: L.itens } })
+    const r = await pedir({ tipo: 'leituras', corpo: { canal: L.canal, origem: L.tipo, termo: L.termo, total: L.total, itens: L.itens, sugestoes: L.sugestoes } })
     estado.carregando = false
     if (r?.ok) { estado.resposta = new Map(r.dados.itens.map(i => [i.codigo, i])); estado.erro = ''; estado.semChave = false }
     else { estado.erro = r?.erro || 'Não consegui falar com o Precify.'; estado.semChave = !!r?.semChave }
@@ -192,6 +194,22 @@
     caixa.append(faixa)
     if (estado.msg) caixa.append(el('div', { class: 'aviso' }, estado.msg))
 
+    // onde a loja aparece nesta busca e o que mais as pessoas buscam
+    if (!umSo) {
+      const meus = L.itens.filter(i => estado.resposta?.get(i.codigo)?.meu)
+      if (meus.length) {
+        const m = meus.sort((a, b) => (a.posicao ?? 9999) - (b.posicao ?? 9999))[0]
+        caixa.append(el('div', { class: 'faixa' }, el('span', { class: 'voce' }, 'VOCÊ'), ' aparece na ', el('span', { class: 'forte' }, m.posicao + 'ª posição'),
+          m.posicaoOrganica ? ` (${m.posicaoOrganica}ª sem contar patrocinados)` : m.patrocinado ? ' (como patrocinado)' : '', meus.length > 1 ? ` · ${meus.length} anúncios seus nesta página` : ''))
+      } else if (estado.resposta) {
+        caixa.append(el('div', { class: 'faixa' }, el('span', { class: 'loja' }, 'Nenhum anúncio seu entre os lidos nesta página.')))
+      }
+      if (L.sugestoes && L.sugestoes.length) {
+        const link = t => (ml ? 'https://lista.mercadolivre.com.br/' + encodeURIComponent(t.trim().replace(/\s+/g, '-')) : 'https://shopee.com.br/search?keyword=' + encodeURIComponent(t))
+        caixa.append(el('div', { class: 'faixa sug' }, el('span', { class: 'forte' }, 'Também buscam: '), L.sugestoes.slice(0, 10).map(t => el('a', { href: link(t) }, t))))
+      }
+    }
+
     // página de anúncio do Mercado Livre: o que a busca não mostra
     if (umSo && L.extra) {
       const x = L.extra
@@ -235,8 +253,8 @@
         } else if (v) {
           celula = el('span', { class: 'mini', onclick: () => { estado.ajuste = { codigo: i.codigo, titulo: i.titulo, sku: v.sku, tipo: v.tipo, gramas: v.gramas, unidades: v.unidades }; desenhar() } }, r.aviso || 'corrigir')
         } else celula = '—'
-        return el('tr', {},
-          el('td', {}, i.posicao ?? '—'),
+        return el('tr', { class: r?.meu ? 'meu' : null },
+          el('td', {}, i.posicao ?? '—', r?.meu ? [' ', el('span', { class: 'voce' }, 'VOCÊ')] : null),
           el('td', { class: 'e tit' }, el('a', { href: i.url, target: '_blank', rel: 'noopener' }, i.titulo.slice(0, 80)), ' ', i.patrocinado ? el('span', { class: 'ad', title: 'Anúncio patrocinado' }, 'AD') : null,
             el('div', { class: 'loja' }, i.loja || '')),
           el('td', {}, brl(i.preco), i.precoDe ? el('div', { class: 'loja' }, el('s', {}, brl(i.precoDe))) : null),
@@ -264,7 +282,8 @@
     const d = ev.data
     if (!d || d.__precify !== 'concorrentes' || (d.tipo !== 'busca' && d.tipo !== 'anuncio') || !Array.isArray(d.itens)) return
     const mudouBusca = !estado.leitura || estado.leitura.termo !== d.termo || estado.leitura.tipo !== d.tipo
-    estado.leitura = { canal: d.canal === 'ml' ? 'ml' : 'shopee', tipo: d.tipo, termo: String(d.termo || ''), total: typeof d.total === 'number' ? d.total : null, cards: Number(d.cards) || 0, itens: d.itens, extra: d.extra || null }
+    estado.leitura = { canal: d.canal === 'ml' ? 'ml' : 'shopee', tipo: d.tipo, termo: String(d.termo || ''), total: typeof d.total === 'number' ? d.total : null, cards: Number(d.cards) || 0, itens: d.itens, extra: d.extra || null,
+      sugestoes: Array.isArray(d.sugestoes) ? d.sugestoes.filter(s => typeof s === 'string').slice(0, 20) : null }
     if (mudouBusca) { estado.resposta = null; estado.escolhendo = false; estado.ajuste = null; estado.msg = '' }
     desenhar()
     enviar()

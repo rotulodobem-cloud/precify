@@ -9,6 +9,7 @@ import { roleFromCookie } from '@/lib/auth'
 import { lerConfigMkt } from '@/lib/configMkt'
 import { resultado, type Canal, type ConfigMkt, type EntradaMkt } from '@/lib/precificacaoMkt'
 import { gramasDoTitulo, unidadesDoTitulo } from '@/lib/concorrentesTexto'
+import { lerMeusAnuncios, meuAnuncio } from '@/lib/meusAnuncios'
 
 export type CanalConc = 'ml' | 'shopee'
 
@@ -138,6 +139,8 @@ export function calcularSobra(canal: CanalConc, full: boolean | null, preco: num
 // ── Gravar a leitura de uma busca ────────────────────────────
 export interface RespostaItem {
   codigo: string
+  /** é um anúncio da própria loja */
+  meu: boolean
   vinculo: (Vinculo & { nome: string; tipo: ProdutoBase['tipo']; herdado: boolean }) | null
   sobra: Sobra | null
   /** por que não há sobra, em palavras para a tela */
@@ -151,6 +154,8 @@ const soPreenchidos = <T extends Record<string, unknown>>(o: T) => Object.fromEn
 export async function gravarBusca(canal: CanalConc, origem: 'busca' | 'anuncio', termo: string, total: number | null, itens: ItemLido[], sugestoes: string[] | null) {
   const dia = hojeBrasil()
   const agora = new Date()
+  const meus = await lerMeusAnuncios()
+  const ehMeu = new Set(itens.filter(i => meuAnuncio(meus, canal, i)).map(i => i.codigo))
   const existentes = await db.concorrenteAnuncio.findMany({ where: { canal, codigo: { in: itens.map(i => i.codigo) } } })
   const porCodigo = new Map(existentes.map(a => [a.codigo, a]))
 
@@ -163,8 +168,8 @@ export async function gravarBusca(canal: CanalConc, origem: 'busca' | 'anuncio',
     for (const i of itens) {
       const dados = { titulo: i.titulo, loja: i.loja, lojaId: i.lojaId, url: i.url, full: i.full, criadoNoCanalEm: i.criadoEm, ultimaLeitura: agora }
       const a = porCodigo.get(i.codigo)
-        ? await tx.concorrenteAnuncio.update({ where: { canal_codigo: { canal, codigo: i.codigo } }, data: soPreenchidos(dados) })
-        : await tx.concorrenteAnuncio.create({ data: { canal, codigo: i.codigo, ...dados } })
+        ? await tx.concorrenteAnuncio.update({ where: { canal_codigo: { canal, codigo: i.codigo } }, data: { ...soPreenchidos(dados), ...(ehMeu.has(i.codigo) ? { meu: true } : {}) } })
+        : await tx.concorrenteAnuncio.create({ data: { canal, codigo: i.codigo, ...dados, meu: ehMeu.has(i.codigo) } })
       porCodigo.set(i.codigo, a)
       const leitura = {
         origem, preco: i.preco, precoDe: i.precoDe, vendidosTotal: i.vendidosTotal, vendidosFaixa: i.vendidosFaixa,
@@ -183,7 +188,7 @@ export async function gravarBusca(canal: CanalConc, origem: 'busca' | 'anuncio',
         patrocinadosTopo: porPosicao.slice(0, 20).filter(i => i.patrocinado).length,
         // "força" da palavra: quanto o topo orgânico vende por mês (Shopee) ou no total (ML, faixa)
         forca: organicos.reduce((s, i) => s + (i.vendidosMes ?? (canal === 'ml' ? i.vendidosTotal ?? 0 : 0)), 0),
-        itens: porPosicao.map(i => ({ c: i.codigo, p: i.posicao, o: i.posicaoOrganica, ad: i.patrocinado === true })),
+        itens: porPosicao.map(i => ({ c: i.codigo, p: i.posicao, o: i.posicaoOrganica, ad: i.patrocinado === true, ...(ehMeu.has(i.codigo) ? { m: true } : {}) })),
         ...(sugestoes ? { sugestoes } : {}),
         atualizadoEm: agora,
       }
@@ -194,12 +199,12 @@ export async function gravarBusca(canal: CanalConc, origem: 'busca' | 'anuncio',
     }
   }, { timeout: 30000 })
 
-  return responder(canal, itens, porCodigo, skuDaBusca)
+  return responder(canal, itens, porCodigo, skuDaBusca, ehMeu)
 }
 
 type AnuncioSalvo = { skuVinculo: string | null; gramasVinculo: number | null; unidadesVinculo: number | null; full: boolean | null }
 
-async function responder(canal: CanalConc, itens: ItemLido[], porCodigo: Map<string, AnuncioSalvo>, skuDaBusca: string | null): Promise<{ itens: RespostaItem[]; skuDaBusca: string | null }> {
+async function responder(canal: CanalConc, itens: ItemLido[], porCodigo: Map<string, AnuncioSalvo>, skuDaBusca: string | null, ehMeu: Set<string>): Promise<{ itens: RespostaItem[]; skuDaBusca: string | null }> {
   const cfg = await lerConfigMkt()
   const produtos = await carregarProdutos([...new Set([...porCodigo.values()].map(a => a.skuVinculo).concat(skuDaBusca).filter((s): s is string => !!s))])
   const resp = itens.map((i): RespostaItem => {
@@ -207,9 +212,9 @@ async function responder(canal: CanalConc, itens: ItemLido[], porCodigo: Map<str
     const vendasDia = i.vendidosMes != null ? i.vendidosMes / 30 : null
     const proprio = !!a?.skuVinculo
     const sku = a?.skuVinculo ?? skuDaBusca
-    if (!sku) return { codigo: i.codigo, vinculo: null, sobra: null, aviso: null, vendasDia }
+    if (!sku) return { codigo: i.codigo, meu: ehMeu.has(i.codigo), vinculo: null, sobra: null, aviso: null, vendasDia }
     const p = produtos.get(sku)
-    if (!p) return { codigo: i.codigo, vinculo: null, sobra: null, aviso: null, vendasDia }
+    if (!p) return { codigo: i.codigo, meu: ehMeu.has(i.codigo), vinculo: null, sobra: null, aviso: null, vendasDia }
     // sem vínculo próprio, a gramatura e as unidades saem do título do anúncio
     const v: Vinculo = proprio
       ? { sku, gramas: a!.gramasVinculo, unidades: a!.unidadesVinculo ?? 1 }
@@ -219,7 +224,7 @@ async function responder(canal: CanalConc, itens: ItemLido[], porCodigo: Map<str
       : p.custo == null ? 'produto sem custo no Precify'
       : p.tipo === 'granel' && !v.gramas ? 'informe a gramatura'
       : !i.preco ? 'sem preço' : null
-    return { codigo: i.codigo, vinculo: { ...v, nome: p.nome, tipo: p.tipo, herdado: !proprio }, sobra, aviso, vendasDia }
+    return { codigo: i.codigo, meu: ehMeu.has(i.codigo), vinculo: { ...v, nome: p.nome, tipo: p.tipo, herdado: !proprio }, sobra, aviso, vendasDia }
   })
   return { itens: resp, skuDaBusca }
 }

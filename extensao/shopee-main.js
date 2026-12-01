@@ -44,6 +44,22 @@
     return null
   }
 
+  /** Sugestões da barra de busca. Ficam de fora as buscas recentes da própria pessoa (tipo 4). */
+  function sugestoesDaBarra() {
+    try {
+      var barra = document.querySelector('.shopee-searchbar, .shopee-searchbar-input')
+      var f = barra && chaveReact(barra, '__reactFiber$')
+      for (var n = 0; f && n < 20; n++, f = f.return) {
+        var h = f.memoizedProps && f.memoizedProps.hints
+        if (Array.isArray(h) && h.length) {
+          return h.filter(function (x) { return x && typeof x.keyword === 'string' && x.keyword_source_type !== 4 })
+            .map(function (x) { return x.keyword.trim() }).filter(Boolean).slice(0, 12)
+        }
+      }
+    } catch (e) { /* sem sugestões */ }
+    return null
+  }
+
   function ler() {
     var cards = document.querySelectorAll(SELETOR_CARD)
     if (!cards.length) return
@@ -55,12 +71,13 @@
     var itens = window.PrecifyShopee.fecharLista(lidos)
     var params = new URLSearchParams(location.search)
     var termo = (params.get('keyword') || '').trim()
-    var assinatura = location.pathname + '|' + termo + '|' + params.get('page') + '|' + cards.length + '|' + itens.map(function (x) { return x.codigo + ':' + x.preco }).join(',')
+    var sug = sugestoesDaBarra()
+    var assinatura = location.pathname + '|' + termo + '|' + params.get('page') + '|' + cards.length + '|' + (sug ? sug.length : 0) + '|' + itens.map(function (x) { return x.codigo + ':' + x.preco }).join(',')
     if (assinatura === ultimaAssinatura) return
     ultimaAssinatura = assinatura
     window.postMessage({
       __precify: 'concorrentes', tipo: 'busca', canal: 'shopee',
-      termo: termo, total: totalDaBusca(cards[0]), cards: cards.length, itens: itens,
+      termo: termo, total: totalDaBusca(cards[0]), cards: cards.length, itens: itens, sugestoes: sug && sug.length ? sug : null,
     }, location.origin)
   }
 
