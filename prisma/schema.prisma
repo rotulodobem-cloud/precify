@@ -265,3 +265,76 @@ model CalculoMulticanal {
 
   @@unique([sku, variacao])
 }
+
+// ─── LIGAÇÃO COM A SHOPEE ─────────────────────────────────────
+// Tabela criada sob demanda em src/lib/shopee.ts (tokens da loja). Fica
+// registrada aqui para que nenhum "db push" a apague. O sistema a lê por SQL.
+model ShopeeConexao {
+  id           Int      @id @default(1)
+  shopId       String
+  accessToken  String
+  refreshToken String
+  expiraEm     DateTime @db.Timestamptz
+  ambiente     String
+  atualizadoEm DateTime @default(now()) @db.Timestamptz
+}
+
+// ─── CONCORRENTES (extensão do Chrome) ────────────────────────
+// Anúncios vistos no Mercado Livre e na Shopee, uma leitura por anúncio por
+// dia e um resumo de cada busca aberta. Criadas por SQL em 01/12/2026.
+model ConcorrenteAnuncio {
+  id              String    @id @default(cuid())
+  canal           String    // 'ml' ou 'shopee'
+  codigo          String    // código do anúncio no canal
+  titulo          String
+  loja            String?
+  lojaId          String?
+  url             String?
+  full            Boolean?
+  meu             Boolean   @default(false)
+  criadoNoCanalEm DateTime?
+  // vínculo com o produto (ou kit) da loja: gramatura e unidades do anúncio
+  skuVinculo      String?
+  gramasVinculo   Float?
+  unidadesVinculo Float?
+  primeiraLeitura DateTime  @default(now())
+  ultimaLeitura   DateTime  @default(now())
+
+  leituras        ConcorrenteLeitura[]
+
+  @@unique([canal, codigo])
+}
+
+model ConcorrenteLeitura {
+  id            String   @id @default(cuid())
+  anuncioId     String
+  anuncio       ConcorrenteAnuncio @relation(fields: [anuncioId], references: [id], onDelete: Cascade)
+  dia           DateTime @db.Date
+  origem        String   // 'busca' ou 'anuncio'
+  preco         Float?
+  precoDe       Float?
+  vendidosTotal Int?
+  vendidosFaixa Boolean  @default(false) // ML: faixa, não número exato
+  vendidosMes   Int?
+  opinioes      Int?
+  nota          Float?
+  patrocinado   Boolean?
+  atualizadoEm  DateTime @default(now())
+
+  @@unique([anuncioId, dia])
+}
+
+model ConcorrenteBusca {
+  id               String   @id @default(cuid())
+  canal            String
+  termo            String
+  dia              DateTime @db.Date
+  totalResultados  Int?
+  patrocinadosTopo Int?
+  forca            Int?
+  itens            Json?
+  sugestoes        Json?
+  atualizadoEm     DateTime @default(now())
+
+  @@unique([canal, termo, dia])
+}
