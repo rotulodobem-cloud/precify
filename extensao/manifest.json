@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Precify Concorrentes",
+  "version": "0.1.0",
+  "description": "Mostra, nas buscas da Shopee, quanto os concorrentes vendem e quanto sobraria para a Rótulo do Bem naquele preço. Lê só a página que você abriu.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://precify-production.up.railway.app/*"],
+  "background": { "service_worker": "fundo.js" },
+  "options_page": "opcoes.html",
+  "action": { "default_title": "Precify Concorrentes: opções" },
+  "content_scripts": [
+    {
+      "matches": ["https://shopee.com.br/*"],
+      "js": ["shopee-leitura.js", "shopee-main.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://shopee.com.br/*"],
+      "js": ["painel.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

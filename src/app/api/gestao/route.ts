@@ -85,6 +85,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Chave de API ausente ou inválida' }, { status: 401, headers: CORS_HEADERS })
   }
   const { escopo, canais: canaisPermitidos } = chaveInfo
+  // a chave da extensão de concorrentes não lê custos nem compras por aqui
+  if (escopo === 'concorrentes') {
+    return NextResponse.json({ ok: false, error: 'Essa chave é só da extensão de concorrentes.' }, { status: 403, headers: CORS_HEADERS })
+  }
 
   const { searchParams } = new URL(req.url)
   const tipo = searchParams.get('tipo')

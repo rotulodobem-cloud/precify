@@ -6,7 +6,7 @@ interface ChaveApi {
   id: string
   nome: string
   chavePrefixo: string
-  escopo: 'produtos' | 'financeiro'
+  escopo: 'produtos' | 'financeiro' | 'concorrentes'
   canais: string[]
   ativa: boolean
   ultimoUsoEm: string | null
@@ -18,6 +18,7 @@ const fmtData = (v: string | null) => v ? new Date(v).toLocaleString('pt-BR') : 
 const ESCOPOS = {
   produtos: { label: 'Produtos', desc: 'só custo atual e margem/preço mínimo por canal' },
   financeiro: { label: 'Financeiro completo', desc: 'produtos + compras (fornecedor, NF), faturamento e imposto' },
+  concorrentes: { label: 'Extensão Concorrentes', desc: 'só para a extensão do Chrome: guarda o que você vê no Mercado Livre e na Shopee e mostra a sua sobra' },
 } as const
 
 const CANAIS = [
@@ -34,7 +35,7 @@ const fmtCanais = (canais: string[]) =>
 export default function ChavesApiPage() {
   const [chaves, setChaves] = useState<ChaveApi[]>([])
   const [nome, setNome] = useState('')
-  const [escopo, setEscopo] = useState<'produtos' | 'financeiro'>('produtos')
+  const [escopo, setEscopo] = useState<'produtos' | 'financeiro' | 'concorrentes'>('produtos')
   const [canais, setCanais] = useState<string[]>(CANAIS.map(c => c.slug))
   const [criando, setCriando] = useState(false)
   const [chaveGerada, setChaveGerada] = useState<{ nome: string; chave: string } | null>(null)
@@ -114,7 +115,7 @@ export default function ChavesApiPage() {
         </div>
         <div>
           <label className="block text-xs font-semibold mb-1.5">O que esse sistema pode ver</label>
-          <select value={escopo} onChange={e => setEscopo(e.target.value as 'produtos' | 'financeiro')}
+          <select value={escopo} onChange={e => setEscopo(e.target.value as 'produtos' | 'financeiro' | 'concorrentes')}
             className="border-[1.5px] border-rdb-200 rounded-[10px] px-3 py-2.5 text-sm bg-white">
             {Object.entries(ESCOPOS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
           </select>

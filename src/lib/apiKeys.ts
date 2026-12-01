@@ -16,7 +16,8 @@ export function prefixoVisivel(chave: string): string {
   return chave.slice(0, PREFIXO.length + 6) + '…'
 }
 
-export type EscopoChaveApi = 'produtos' | 'financeiro'
+// "concorrentes": só a extensão do Chrome (grava leituras de anúncios e lê a sobra); não abre /api/gestao
+export type EscopoChaveApi = 'produtos' | 'financeiro' | 'concorrentes'
 
 export interface ChaveApiValidada {
   escopo: EscopoChaveApi
@@ -30,5 +31,6 @@ export async function validarChaveApi(chave: string | null): Promise<ChaveApiVal
   const registro = await db.apiKey.findUnique({ where: { chaveHash: hashChaveApi(chave) } })
   if (!registro || !registro.ativa) return null
   db.apiKey.update({ where: { id: registro.id }, data: { ultimoUsoEm: new Date() } }).catch(() => {})
-  return { escopo: registro.escopo === 'financeiro' ? 'financeiro' : 'produtos', canais: registro.canais }
+  const escopo: EscopoChaveApi = registro.escopo === 'financeiro' || registro.escopo === 'concorrentes' ? registro.escopo : 'produtos'
+  return { escopo, canais: registro.canais }
 }

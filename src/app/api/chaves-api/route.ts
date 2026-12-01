@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
   if (!nome || typeof nome !== 'string' || !nome.trim()) {
     return NextResponse.json({ error: 'Informe um nome pra identificar o sistema que vai usar essa chave.' }, { status: 400 })
   }
-  const escopoFinal = escopo === 'financeiro' ? 'financeiro' : 'produtos'
+  const escopoFinal = escopo === 'financeiro' || escopo === 'concorrentes' ? escopo : 'produtos'
   const canaisFinal = Array.isArray(canais) ? canais.filter(c => CANAIS_VALIDOS.includes(c)) : []
 
   const chave = gerarChaveApi()
