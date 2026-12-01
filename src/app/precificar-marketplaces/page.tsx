@@ -24,7 +24,7 @@ const COR: Record<Semaforo, string> = {
   VERDE: 'bg-ok/10 text-ok border-ok/30', AMARELO: 'bg-atencao/10 text-atencao border-atencao/30', VERMELHO: 'bg-perigo/10 text-perigo border-perigo/30',
 }
 const COR_TXT: Record<Semaforo, string> = { VERDE: 'text-ok', AMARELO: 'text-atencao', VERMELHO: 'text-perigo' }
-const NOME: Record<Canal, string> = { ml: 'Mercado Livre Full Super', shopee: 'Shopee', tiktok: 'TikTok Shop' }
+const NOME: Record<Canal, string> = { ml: 'Mercado Livre Full Super', mlComum: 'Mercado Livre comum (sem Full)', shopee: 'Shopee', tiktok: 'TikTok Shop' }
 
 const SITUACAO: Record<Semaforo, string> = { VERDE: 'Margem boa', AMARELO: 'Margem apertada', VERMELHO: 'Abaixo do mínimo' }
 
@@ -47,6 +47,7 @@ function Passo({ n, titulo, children, tom = 'neutro' }: { n: number; titulo: str
 
 function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia }: { canal: Canal; entrada: EntradaMkt | null; precoTeste: number | null; cfg: ConfigMkt; unidades: number; vendasDia: number | null }) {
   const [abrir, setAbrir] = useState(false)
+  const ehML = canal === 'ml' || canal === 'mlComum'
   if (!entrada) {
     return <div className="card p-6 text-sm text-tinta-fraca text-center"><h2 className="section-title mb-2 text-tinta">{NOME[canal]}</h2>Informe o custo do item para calcular.</div>
   }
@@ -92,13 +93,13 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia }: {
             </Passo>
 
             {ads.cabe && ads.metaConfigurar != null ? (
-              <Passo n={3} titulo={canal === 'ml' ? 'Ads: pode entrar em campanha' : 'Ads: pode anunciar'} tom="verde">
+              <Passo n={3} titulo={ehML ? 'Ads: pode entrar em campanha' : 'Ads: pode anunciar'} tom="verde">
                 <div className="flex items-end justify-between gap-3">
                   <div>
-                    <div className="text-[10px] uppercase tracking-wide text-tinta-fraca">{canal === 'ml' ? 'ROAS objetivo da campanha' : 'Meta de ROAS para digitar'}</div>
-                    <div className="text-3xl font-bold font-titulo tabular-nums text-ok leading-tight">{dec(ads.metaConfigurar)}{canal === 'ml' && <span className="text-sm font-semibold"> ou mais</span>}</div>
+                    <div className="text-[10px] uppercase tracking-wide text-tinta-fraca">{ehML ? 'ROAS objetivo da campanha' : 'Meta de ROAS para digitar'}</div>
+                    <div className="text-3xl font-bold font-titulo tabular-nums text-ok leading-tight">{dec(ads.metaConfigurar)}{ehML && <span className="text-sm font-semibold"> ou mais</span>}</div>
                   </div>
-                  {canal !== 'ml' && (
+                  {!ehML && (
                     <div className="text-right">
                       <div className="text-[10px] uppercase tracking-wide text-tinta-fraca">{vendasDia ? 'Verba diária' : 'Gasto de Ads'}</div>
                       <div className="text-xl font-bold font-titulo tabular-nums text-tinta leading-tight">
@@ -108,15 +109,15 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia }: {
                     </div>
                   )}
                 </div>
-                {canal === 'ml' && (
+                {ehML && (
                   <p className="text-[11px] text-tinta mt-1.5">
                     Coloque este anúncio numa campanha com ROAS objetivo de {dec(ads.metaConfigurar)} ou mais. Ele aguenta gastar até <strong>{brl(ads.adsPorVenda)}</strong> por venda. No Mercado Livre a verba é da campanha, não do anúncio.
                   </p>
                 )}
-                {canal !== 'ml' && vendasDia != null && ads.adsPorVenda * vendasDia < VERBA_MINIMA && (
+                {!ehML && vendasDia != null && ads.adsPorVenda * vendasDia < VERBA_MINIMA && (
                   <p className="text-[11px] text-tinta-fraca mt-1">A conta daria {brl(ads.adsPorVenda * vendasDia)}, mas a verba mínima é {brl(VERBA_MINIMA)}.</p>
                 )}
-                {canal !== 'ml' && !vendasDia && (
+                {!ehML && !vendasDia && (
                   <p className="text-[11px] text-tinta-fraca mt-1">Preencha "Vendas por dia que você espera" para ver a verba diária.</p>
                 )}
                 <p className="text-[11px] text-tinta-fraca mt-2 pt-2 border-t border-ok/20 leading-relaxed">
@@ -166,7 +167,7 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia }: {
                 <div className="px-4 pt-3 text-[11px] font-semibold text-tinta">Como o preço recomendado foi achado, por faixa de preço</div>
                 <table className="w-full">
                   <thead className="tbl-head"><tr>
-                    <th className="th">Faixa de preço</th><th className="th-r">{canal === 'ml' ? 'Envio' : 'Taxa fixa'}</th>
+                    <th className="th">Faixa de preço</th><th className="th-r">{canal === 'ml' ? 'Envio' : canal === 'mlComum' ? 'Taxa fixa ou frete' : 'Taxa fixa'}</th>
                     <th className="th-r">Preço p/ meta</th><th className="th-r">Válido</th><th className="th-r">Preço p/ mínimo</th><th className="th-r">Válido</th>
                   </tr></thead>
                   <tbody>
@@ -183,7 +184,7 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia }: {
                   </tbody>
                 </table>
                 <p className="text-[11px] text-tinta-fraca px-4 py-2">
-                  {canal === 'ml' ? 'O envio do Full Super' : canal === 'shopee' ? 'A taxa fixa da Shopee' : 'A comissão e a taxa fixa do TikTok'} muda conforme a faixa de preço. Vale o menor preço que cai dentro da própria faixa; quando a conta dá abaixo do início da faixa, vale o início.
+                  {canal === 'ml' ? 'O envio do Full Super' : canal === 'mlComum' ? 'No Mercado Livre comum, abaixo do limite entra a taxa fixa e, a partir dele, o frete grátis por conta da loja; esse custo' : canal === 'shopee' ? 'A taxa fixa da Shopee' : 'A comissão e a taxa fixa do TikTok'} muda conforme a faixa de preço. Vale o menor preço que cai dentro da própria faixa; quando a conta dá abaixo do início da faixa, vale o início.
                 </p>
               </div>
             </>
@@ -418,8 +419,9 @@ function Conteudo() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-4 gap-4 items-start">
         <PainelCanal canal="ml" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} />
+        <PainelCanal canal="mlComum" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} />
         <PainelCanal canal="shopee" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} />
         <PainelCanal canal="tiktok" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} />
       </div>

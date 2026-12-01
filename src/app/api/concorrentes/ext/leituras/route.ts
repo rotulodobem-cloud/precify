@@ -15,7 +15,8 @@ export async function POST(req: NextRequest) {
   const total = typeof b.total === 'number' && Number.isFinite(b.total) && b.total >= 0 ? Math.round(b.total) : null
   const sugestoes = Array.isArray(b.sugestoes) ? b.sugestoes.filter((s: unknown) => typeof s === 'string').slice(0, 30).map((s: string) => s.slice(0, 120)) : null
   try {
-    return NextResponse.json(await gravarBusca(canal, termo, total, itens, sugestoes))
+    const origem = b.origem === 'anuncio' ? 'anuncio' : 'busca'
+    return NextResponse.json(await gravarBusca(canal, origem, termo, total, itens, sugestoes))
   } catch (e) {
     console.error('[concorrentes/leituras]', e)
     return NextResponse.json({ error: 'Não foi possível guardar a leitura.' }, { status: 500 })

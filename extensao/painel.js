@@ -77,7 +77,7 @@
     const L = estado.leitura
     if (!L || !L.itens.length) return
     estado.carregando = true; desenhar()
-    const r = await pedir({ tipo: 'leituras', corpo: { canal: L.canal, termo: L.termo, total: L.total, itens: L.itens } })
+    const r = await pedir({ tipo: 'leituras', corpo: { canal: L.canal, origem: L.tipo, termo: L.termo, total: L.total, itens: L.itens } })
     estado.carregando = false
     if (r?.ok) { estado.resposta = new Map(r.dados.itens.map(i => [i.codigo, i])); estado.erro = ''; estado.semChave = false }
     else { estado.erro = r?.erro || 'Não consegui falar com o Precify.'; estado.semChave = !!r?.semChave }
@@ -148,9 +148,12 @@
     const organicos = L.itens.filter(i => !i.patrocinado).sort((a, b) => (a.posicaoOrganica ?? a.posicao) - (b.posicaoOrganica ?? b.posicao)).slice(0, 10)
     const forca = organicos.reduce((s, i) => s + (i.vendidosMes || 0), 0)
     const ads = L.itens.filter(i => i.patrocinado).length
-    const resumo = L.itens.length
-      ? `${L.termo ? '“' + L.termo + '” · ' : ''}${L.itens.length} anúncios lidos · topo vende ${inteiro(forca)}/mês · ${ads} patrocinados`
-      : 'não consegui ler esta página'
+    const ml = L.canal === 'ml'
+    const umSo = L.tipo === 'anuncio'
+    const resumo = !L.itens.length ? 'não consegui ler esta página'
+      : umSo ? 'anúncio do Mercado Livre'
+      : ml ? `${L.termo ? '“' + L.termo + '” · ' : ''}${L.total != null ? inteiro(L.total) + ' resultados · ' : ''}${L.itens.length} lidos · ${ads} patrocinados`
+      : `${L.termo ? '“' + L.termo + '” · ' : ''}${L.itens.length} anúncios lidos · topo vende ${inteiro(forca)}/mês · ${ads} patrocinados`
 
     const topo = el('div', { class: 'topo', onclick: () => { estado.aberto = !estado.aberto; desenhar() } },
       el('b', {}, 'Precify'), el('span', { class: 'resumo' }, resumo),
@@ -160,7 +163,7 @@
     if (!estado.aberto) return
 
     if (!L.itens.length) {
-      caixa.append(el('div', { class: 'erro' }, `Não consegui ler esta página (${L.cards} anúncios na tela, nenhum lido). A Shopee pode ter mudado a página. Nenhum número é mostrado para não te passar dado errado.`))
+      caixa.append(el('div', { class: 'erro' }, `Não consegui ler esta página (${L.cards} anúncios na tela, nenhum lido). ${ml ? 'O Mercado Livre' : 'A Shopee'} pode ter mudado a página. Nenhum número é mostrado para não te passar dado errado.`))
       return
     }
     if (estado.erro) {
@@ -175,7 +178,7 @@
     if (estado.escolhendo || (!nomes.length && estado.resposta)) {
       caixaOpcoes = el('div', { class: 'opcoes' })
       const campo = el('input', { placeholder: 'Digite o nome ou o SKU do seu produto…', value: estado.busca, style: 'flex:1;min-width:220px', oninput: e => buscarProduto(e.target.value) })
-      faixa.append(el('span', { class: 'forte' }, 'Qual produto seu comparar com esta busca?'), campo,
+      faixa.append(el('span', { class: 'forte' }, umSo ? 'Qual produto seu comparar com este anúncio?' : 'Qual produto seu comparar com esta busca?'), campo,
         nomes.length ? el('button', { class: 'l', onclick: () => { estado.escolhendo = false; desenhar() } }, 'cancelar') : null, caixaOpcoes)
       desenharOpcoes()
       setTimeout(() => campo.focus(), 0)
@@ -188,6 +191,20 @@
     }
     caixa.append(faixa)
     if (estado.msg) caixa.append(el('div', { class: 'aviso' }, estado.msg))
+
+    // página de anúncio do Mercado Livre: o que a busca não mostra
+    if (umSo && L.extra) {
+      const x = L.extra
+      const partes = [
+        x.maisVendido ? x.maisVendido + 'º mais vendido da categoria' : null,
+        x.medalha ? 'MercadoLíder ' + x.medalha : null,
+        x.reputacao ? 'reputação ' + x.reputacao.replace(/^\d_/, '') : null,
+        x.tipoAnuncio === 'gold_pro' ? 'anúncio Premium' : x.tipoAnuncio === 'gold_special' ? 'anúncio Clássico' : null,
+        x.freteGratis ? 'frete grátis' : null,
+        x.outrasOfertas,
+      ].filter(Boolean)
+      if (partes.length) caixa.append(el('div', { class: 'faixa' }, partes.join(' · ')))
+    }
 
     // ajuste de um anúncio
     if (estado.ajuste) {
@@ -204,8 +221,10 @@
     const col = (id, rotulo, extra) => el('th', { class: (extra || '') + (estado.ordem === id ? ' ativo' : ''), onclick: () => { estado.ordem = id; desenhar() }, title: 'Ordenar' }, rotulo)
     const tabela = el('table', {},
       el('thead', {}, el('tr', {},
-        col('posicao', '#'), el('th', { class: 'e' }, 'Anúncio'), col('preco', 'Preço'), col('mes', 'Vend./mês'),
-        el('th', {}, 'Por dia'), col('total', 'Total'), el('th', {}, 'Idade'), col('sobra', 'Sua sobra'))),
+        col('posicao', '#'), el('th', { class: 'e' }, 'Anúncio'), col('preco', 'Preço'),
+        ml ? [col('total', 'Vendidos (faixa)'), el('th', {}, 'Opiniões'), el('th', {}, 'Envio')]
+           : [col('mes', 'Vend./mês'), el('th', {}, 'Por dia'), col('total', 'Total'), el('th', {}, 'Idade')],
+        col('sobra', 'Sua sobra'))),
       el('tbody', {}, linhas().map(({ i, r }) => {
         const v = r?.vinculo
         let celula
@@ -221,23 +240,31 @@
           el('td', { class: 'e tit' }, el('a', { href: i.url, target: '_blank', rel: 'noopener' }, i.titulo.slice(0, 80)), ' ', i.patrocinado ? el('span', { class: 'ad', title: 'Anúncio patrocinado' }, 'AD') : null,
             el('div', { class: 'loja' }, i.loja || '')),
           el('td', {}, brl(i.preco), i.precoDe ? el('div', { class: 'loja' }, el('s', {}, brl(i.precoDe))) : null),
-          el('td', {}, el('b', {}, inteiro(i.vendidosMes))),
-          el('td', {}, i.vendidosMes != null ? (i.vendidosMes / 30).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) : '—'),
-          el('td', {}, inteiro(i.vendidosTotal)),
-          el('td', {}, idade(i.criadoEm)),
+          ml ? [
+            el('td', {}, el('b', {}, i.vendidosTotal != null ? '+' + inteiro(i.vendidosTotal) : '—')),
+            el('td', {}, i.opinioes != null ? inteiro(i.opinioes) + (i.nota ? ' · ' + String(i.nota).replace('.', ',') : '') : '—'),
+            el('td', {}, i.full ? el('span', { class: 'ad', style: 'background:#00a650' }, 'FULL') : 'comum'),
+          ] : [
+            el('td', {}, el('b', {}, inteiro(i.vendidosMes))),
+            el('td', {}, i.vendidosMes != null ? (i.vendidosMes / 30).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) : '—'),
+            el('td', {}, inteiro(i.vendidosTotal)),
+            el('td', {}, idade(i.criadoEm)),
+          ],
           el('td', {}, celula))
       })))
     caixa.append(el('div', { class: 'rolo' }, tabela),
-      el('div', { class: 'rodape' }, `Sobra = o que fica vendendo pelo preço do concorrente, sem Ads, com o custo e as taxas da Shopee do Precify. ${L.cards > L.itens.length ? `Lidos ${L.itens.length} de ${L.cards} anúncios: role a página para carregar o resto.` : ''}`))
+      el('div', { class: 'rodape' }, ml
+        ? 'Sobra = o que fica vendendo pelo preço do concorrente, sem Ads. Anúncio FULL usa a conta do Full Super; os demais, a do Mercado Livre comum. No Mercado Livre os vendidos são uma faixa ("+5 mil"), não o número exato.'
+        : `Sobra = o que fica vendendo pelo preço do concorrente, sem Ads, com o custo e as taxas da Shopee do Precify. ${L.cards > L.itens.length ? `Lidos ${L.itens.length} de ${L.cards} anúncios: role a página para carregar o resto.` : ''}`))
   }
 
   // ── recebe a leitura da página ──
   window.addEventListener('message', ev => {
     if (ev.source !== window || ev.origin !== location.origin) return
     const d = ev.data
-    if (!d || d.__precify !== 'concorrentes' || d.tipo !== 'busca' || !Array.isArray(d.itens)) return
-    const mudouBusca = !estado.leitura || estado.leitura.termo !== d.termo
-    estado.leitura = { canal: d.canal, termo: String(d.termo || ''), total: typeof d.total === 'number' ? d.total : null, cards: Number(d.cards) || 0, itens: d.itens }
+    if (!d || d.__precify !== 'concorrentes' || (d.tipo !== 'busca' && d.tipo !== 'anuncio') || !Array.isArray(d.itens)) return
+    const mudouBusca = !estado.leitura || estado.leitura.termo !== d.termo || estado.leitura.tipo !== d.tipo
+    estado.leitura = { canal: d.canal === 'ml' ? 'ml' : 'shopee', tipo: d.tipo, termo: String(d.termo || ''), total: typeof d.total === 'number' ? d.total : null, cards: Number(d.cards) || 0, itens: d.itens, extra: d.extra || null }
     if (mudouBusca) { estado.resposta = null; estado.escolhendo = false; estado.ajuste = null; estado.msg = '' }
     desenhar()
     enviar()

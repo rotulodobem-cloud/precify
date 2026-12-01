@@ -109,6 +109,8 @@ export interface Sobra {
   custo: number
   /** maior Ads que ainda deixa a reserva configurada */
   adsMaximo: number
+  /** conta usada: Shopee, Mercado Livre Full ou Mercado Livre comum */
+  conta: Canal
 }
 
 /** Custo e peso do item anunciado: o pacote inteiro, não o kg. null se falta dado. */
@@ -123,12 +125,14 @@ export function entradaDoVinculo(p: ProdutoBase | undefined, v: Vinculo): Entrad
   return { custo: p.custo * un, pesoKg: (p.pesoKgUn ?? 0.3) * un, adsML: 0, adsShopee: 0, adsTiktok: 0, entregaShopee: 'media' }
 }
 
-export function calcularSobra(canal: CanalConc, preco: number | null, p: ProdutoBase | undefined, v: Vinculo, cfg: ConfigMkt): Sobra | null {
+/** No Mercado Livre a conta depende do envio: Full usa a tabela do Full Super; o resto, o ML comum. */
+export function calcularSobra(canal: CanalConc, full: boolean | null, preco: number | null, p: ProdutoBase | undefined, v: Vinculo, cfg: ConfigMkt): Sobra | null {
   if (!preco || preco <= 0) return null
   const e = entradaDoVinculo(p, v)
   if (!e) return null
-  const r = resultado(canal as Canal, preco, e, cfg)
-  return { valor: r.margem, pct: r.margemPct, semaforo: r.semaforo, custo: e.custo, adsMaximo: r.adsMaximo }
+  const conta: Canal = canal === 'shopee' ? 'shopee' : full ? 'ml' : 'mlComum'
+  const r = resultado(conta, preco, e, cfg)
+  return { valor: r.margem, pct: r.margemPct, semaforo: r.semaforo, custo: e.custo, adsMaximo: r.adsMaximo, conta }
 }
 
 // ── Gravar a leitura de uma busca ────────────────────────────
@@ -141,7 +145,10 @@ export interface RespostaItem {
   vendasDia: number | null
 }
 
-export async function gravarBusca(canal: CanalConc, termo: string, total: number | null, itens: ItemLido[], sugestoes: string[] | null) {
+/** Tira os campos vazios: uma leitura mais pobre não apaga o que outra do mesmo dia já trouxe. */
+const soPreenchidos = <T extends Record<string, unknown>>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null)) as Partial<T>
+
+export async function gravarBusca(canal: CanalConc, origem: 'busca' | 'anuncio', termo: string, total: number | null, itens: ItemLido[], sugestoes: string[] | null) {
   const dia = hojeBrasil()
   const agora = new Date()
   const existentes = await db.concorrenteAnuncio.findMany({ where: { canal, codigo: { in: itens.map(i => i.codigo) } } })
@@ -156,19 +163,19 @@ export async function gravarBusca(canal: CanalConc, termo: string, total: number
     for (const i of itens) {
       const dados = { titulo: i.titulo, loja: i.loja, lojaId: i.lojaId, url: i.url, full: i.full, criadoNoCanalEm: i.criadoEm, ultimaLeitura: agora }
       const a = porCodigo.get(i.codigo)
-        ? await tx.concorrenteAnuncio.update({ where: { canal_codigo: { canal, codigo: i.codigo } }, data: dados })
+        ? await tx.concorrenteAnuncio.update({ where: { canal_codigo: { canal, codigo: i.codigo } }, data: soPreenchidos(dados) })
         : await tx.concorrenteAnuncio.create({ data: { canal, codigo: i.codigo, ...dados } })
       porCodigo.set(i.codigo, a)
       const leitura = {
-        origem: 'busca', preco: i.preco, precoDe: i.precoDe, vendidosTotal: i.vendidosTotal, vendidosFaixa: i.vendidosFaixa,
+        origem, preco: i.preco, precoDe: i.precoDe, vendidosTotal: i.vendidosTotal, vendidosFaixa: i.vendidosFaixa,
         vendidosMes: i.vendidosMes, opinioes: i.opinioes, nota: i.nota, patrocinado: i.patrocinado, atualizadoEm: agora,
       }
       await tx.concorrenteLeitura.upsert({
         where: { anuncioId_dia: { anuncioId: a.id, dia } },
-        update: leitura, create: { anuncioId: a.id, dia, ...leitura },
+        update: soPreenchidos(leitura), create: { anuncioId: a.id, dia, ...leitura },
       })
     }
-    if (termo) {
+    if (termo && origem === 'busca') {
       const organicos = itens.filter(i => !i.patrocinado).sort((a, b) => (a.posicaoOrganica ?? a.posicao ?? 9999) - (b.posicaoOrganica ?? b.posicao ?? 9999)).slice(0, 10)
       const porPosicao = [...itens].sort((a, b) => (a.posicao ?? 9999) - (b.posicao ?? 9999))
       const resumo = {
@@ -190,7 +197,7 @@ export async function gravarBusca(canal: CanalConc, termo: string, total: number
   return responder(canal, itens, porCodigo, skuDaBusca)
 }
 
-type AnuncioSalvo = { skuVinculo: string | null; gramasVinculo: number | null; unidadesVinculo: number | null }
+type AnuncioSalvo = { skuVinculo: string | null; gramasVinculo: number | null; unidadesVinculo: number | null; full: boolean | null }
 
 async function responder(canal: CanalConc, itens: ItemLido[], porCodigo: Map<string, AnuncioSalvo>, skuDaBusca: string | null): Promise<{ itens: RespostaItem[]; skuDaBusca: string | null }> {
   const cfg = await lerConfigMkt()
@@ -207,7 +214,7 @@ async function responder(canal: CanalConc, itens: ItemLido[], porCodigo: Map<str
     const v: Vinculo = proprio
       ? { sku, gramas: a!.gramasVinculo, unidades: a!.unidadesVinculo ?? 1 }
       : { sku, gramas: gramasDoTitulo(i.titulo), unidades: unidadesDoTitulo(i.titulo) }
-    const sobra = calcularSobra(canal, i.preco, p, v, cfg)
+    const sobra = calcularSobra(canal, i.full ?? a?.full ?? null, i.preco, p, v, cfg)
     const aviso = sobra ? null
       : p.custo == null ? 'produto sem custo no Precify'
       : p.tipo === 'granel' && !v.gramas ? 'informe a gramatura'
