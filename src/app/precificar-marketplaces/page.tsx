@@ -2,7 +2,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { Search, Settings2, X, ChevronDown, Megaphone } from 'lucide-react'
+import { Search, Settings2, X, ChevronDown, Megaphone, RefreshCw } from 'lucide-react'
 import { Spinner, Alert } from '@/components/ui'
 import {
   CONFIG_MKT_PADRAO, CAMPOS_CONFIG_MKT, resultado, precoParaMargem, precoCadastro, planoAds,
@@ -217,10 +217,10 @@ function Conteudo() {
   const [salvando, setSalvando] = useState(false)
   const [salvoMsg, setSalvoMsg] = useState('')
 
-  const carregar = useCallback(async () => {
+  const carregar = useCallback(async (atualizar = false) => {
     setLoading(true); setErro('')
     try {
-      const [r, rc] = await Promise.all([fetch('/api/precificar'), fetch('/api/precificar-mkt/config')])
+      const [r, rc] = await Promise.all([fetch(`/api/precificar${atualizar ? '?atualizar=1' : ''}`), fetch('/api/precificar-mkt/config')])
       if (!r.ok || !rc.ok) throw new Error()
       const d = await r.json()
       setItens(d.itens); setCfg(await rc.json())
@@ -301,6 +301,7 @@ function Conteudo() {
         <div className="flex gap-2">
           <Link href="/painel-marketplaces" className="btn-ghost text-xs">Painel de marketplaces</Link>
           <button onClick={abrirConfig} className="btn-ghost text-xs"><Settings2 size={13} /> Parâmetros</button>
+          <button onClick={() => carregar(true)} className="btn-ghost text-xs" disabled={loading} title="Busca de novo os preços do Bling">{loading ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar</button>
         </div>
       </div>
 
