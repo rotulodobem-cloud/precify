@@ -19,6 +19,7 @@ test('reconhece os anúncios da própria loja', () => {
     mlLoja: 'ROTULODOBEMNATURAIS', mlLojaId: '749219678',
     ml: new Map([['MLB4070496799', { sku: '323-O250', titulo: 'Capim Cidreira' }]]),
     shopee: new Map([['22794144114', { sku: 'CP000289', titulo: 'Blend' }]]),
+    shopeePrecos: [],
   }
   assert.equal(meuAnuncio(m, 'shopee', { codigo: '998877.22794144114', loja: null, lojaId: '998877' })?.sku, 'CP000289')
   assert.equal(meuAnuncio(m, 'shopee', { codigo: '998877.1', loja: null, lojaId: '998877' }), null)

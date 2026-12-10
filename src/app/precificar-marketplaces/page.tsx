@@ -4,6 +4,8 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { Search, Settings2, X, ChevronDown, Megaphone, RefreshCw } from 'lucide-react'
 import { Spinner, Alert } from '@/components/ui'
+import CampoComissao from '@/components/ui/CampoComissao'
+import { planoAfiliado, chaveComissao } from '@/lib/afiliado'
 import {
   CONFIG_MKT_PADRAO, CAMPOS_CONFIG_MKT, resultado, precoParaMargem, precoCadastro, planoAds,
   lerCampo, gravarCampo, type ConfigMkt, type Canal, type Semaforo, type EntradaMkt,
@@ -45,7 +47,10 @@ function Passo({ n, titulo, children, tom = 'neutro' }: { n: number; titulo: str
   )
 }
 
-function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia }: { canal: Canal; entrada: EntradaMkt | null; precoTeste: number | null; cfg: ConfigMkt; unidades: number; vendasDia: number | null }) {
+/** Comissão de afiliado cadastrada para o produto neste canal, e como gravar. */
+interface AfiliadoCanal { comissao: number | null; salvar: (v: number | null) => Promise<void> }
+
+function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia, afiliado }: { canal: Canal; entrada: EntradaMkt | null; precoTeste: number | null; cfg: ConfigMkt; unidades: number; vendasDia: number | null; afiliado?: AfiliadoCanal }) {
   const [abrir, setAbrir] = useState(false)
   const ehML = canal === 'ml' || canal === 'mlComum'
   if (!entrada) {
@@ -57,6 +62,13 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia }: {
   const preco = precoTeste ?? ideal.preco
   const r = preco != null ? resultado(canal, preco, entrada, cfg) : null
   const ads = r ? planoAds(canal, r, cfg) : null
+  // Afiliado: no Mercado Livre a comissão começa em 0% (lá quem paga é o próprio ML, a confirmar)
+  const comissaoAf = afiliado ? (afiliado.comissao ?? (ehML ? 0 : null)) : null
+  const af = r ? planoAfiliado(r.sobraAntesAds, comissaoAf, cfg.reservaAds) : null
+  // só para comparar: o preço se a comissão fosse cobrada em TODAS as vendas
+  const pctEmbutir = af ? (af.comissao && af.comissao > 0 ? af.comissao : af.aberta / 100) : 0
+  const precoEmbutido = af && pctEmbutir > 0
+    ? precoParaMargem(canal, cfg.meta, { ...entrada, adsML: pctEmbutir, adsShopee: pctEmbutir, adsTiktok: pctEmbutir }, cfg).preco : null
 
   return (
     <div className="card overflow-hidden">
@@ -134,6 +146,52 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia }: {
                   Sobram {pct(ads.sobra)} sem Ads, abaixo do mínimo de {pct(cfg.piso, 0)}. Venda no orgânico{canal === 'shopee' ? ' ou monte um kit (a taxa fixa e a embalagem são cobradas uma vez só)' : ''}.
                 </p>
               </Passo>
+            )}
+
+            {af && (
+              <div className={`rounded-xl border-2 p-3 ${af.acimaDoTeto ? 'border-perigo/50 bg-perigo/5' : 'border-rdb-100 bg-white'}`}>
+                <div className="text-xs font-semibold text-tinta mb-1.5">Afiliado: quanto de comissão cabe</div>
+                {af.liberar ? (
+                  <div className="flex items-end gap-4 flex-wrap">
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wide text-tinta-fraca">Comissão máxima</div>
+                      <div className="text-2xl font-bold font-titulo tabular-nums text-tinta leading-tight">{pct(af.teto)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wide text-tinta-fraca">Aberta</div>
+                      <div className="text-lg font-bold tabular-nums text-ok leading-tight">{af.aberta}%</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wide text-tinta-fraca">Direcionada</div>
+                      <div className="text-lg font-bold tabular-nums text-rdb-700 leading-tight">{af.direcionada}%</div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm font-bold text-perigo">Não liberar para afiliado</p>
+                )}
+                <p className="text-[11px] text-tinta-fraca mt-1">
+                  {af.liberar
+                    ? <>Sobram {pct(af.sobra)} antes de anúncio; tirando 8 pontos, cabem até {pct(af.teto)}. Aberta = qualquer afiliado (metade); direcionada = criador que você escolhe.</>
+                    : <>Sobram só {pct(af.sobra)} antes de anúncio (o mínimo para afiliado é 12%).</>}
+                </p>
+                {afiliado && (
+                  <div className="mt-2 pt-2 border-t border-rdb-100 text-xs text-tinta">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span>Comissão que vou oferecer</span>
+                      <CampoComissao valor={afiliado.comissao} padrao={ehML ? '0' : undefined} alerta={af.acimaDoTeto} onSalvar={afiliado.salvar} />
+                      {af.sobraViaAfiliado != null && (af.comissao ?? 0) > 0 && (
+                        <span>→ venda via afiliado deixa <strong className={af.sobraBaixa ? 'text-perigo' : 'text-ok'}>{pct(af.sobraViaAfiliado)}</strong></span>
+                      )}
+                    </div>
+                    {af.acimaDoTeto && <p className="text-perigo font-bold mt-1">Acima do máximo de {pct(af.teto)}: baixe a comissão do afiliado deste produto.</p>}
+                    {!af.acimaDoTeto && af.sobraBaixa && <p className="text-perigo font-bold mt-1">A venda via afiliado deixa menos de 8%.</p>}
+                    {ehML && <p className="text-[11px] text-tinta-fraca mt-1">No Mercado Livre começa em 0%: no programa de afiliados de lá, quem paga é o próprio ML (confirme nas regras).</p>}
+                  </div>
+                )}
+                {precoEmbutido != null && (
+                  <p className="text-[11px] text-tinta-fraca mt-2">Só para comparar: se {pct(pctEmbutir, 0)} de comissão fosse embutida em todas as vendas, o preço para manter {pct(cfg.meta, 0)} de margem seria <strong className="text-tinta">{brl(precoEmbutido)}</strong>{ideal.preco != null && <> (hoje o recomendado é {brl(ideal.preco)})</>}. O Precify não faz isso: o preço segue sem afiliado.</p>
+                )}
+              </div>
             )}
 
             <div className="text-[11px] text-tinta-fraca px-1">
@@ -216,6 +274,10 @@ function Conteudo() {
   const [form, setForm] = useState<Record<string, string>>({})
   const [salvando, setSalvando] = useState(false)
   const [salvoMsg, setSalvoMsg] = useState('')
+  const [comissoes, setComissoes] = useState<Record<string, number>>({})
+  useEffect(() => {
+    fetch('/api/afiliados?so=comissoes').then(r => (r.ok ? r.json() : null)).then(d => { if (d?.comissoes) setComissoes(d.comissoes) }).catch(() => {})
+  }, [])
 
   const carregar = useCallback(async (atualizar = false) => {
     setLoading(true); setErro('')
@@ -257,6 +319,21 @@ function Conteudo() {
     adsML: 0, adsShopee: 0, adsTiktok: 0,
     entregaShopee: entrega,
   } : null
+
+  // comissão de afiliado cadastrada para o produto e o pacote escolhidos, por canal
+  const gramasAf = item?.fracionado ? Math.round(fator * 1000) : null
+  const afiliadoDe = (canal: Canal): AfiliadoCanal | undefined => {
+    if (!item || !item.sku) return undefined
+    return {
+      comissao: comissoes[chaveComissao(canal, item.sku, gramasAf, unidades)] ?? null,
+      salvar: async v => {
+        const r = await fetch('/api/afiliados', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ canal, sku: item.sku, gramas: gramasAf, unidades, comissao: v }) })
+        const d = await r.json().catch(() => ({}))
+        if (!r.ok) { setErro(d.error ?? 'Não foi possível salvar a comissão.'); return }
+        setComissoes(d.comissoes)
+      },
+    }
+  }
 
   const abrirConfig = () => {
     setForm(Object.fromEntries(CAMPOS_CONFIG_MKT.flatMap(g => g.campos).map(c => {
@@ -421,10 +498,10 @@ function Conteudo() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-4 gap-4 items-start">
-        <PainelCanal canal="ml" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} />
-        <PainelCanal canal="mlComum" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} />
-        <PainelCanal canal="shopee" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} />
-        <PainelCanal canal="tiktok" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} />
+        <PainelCanal canal="ml" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} afiliado={afiliadoDe('ml')} />
+        <PainelCanal canal="mlComum" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} afiliado={afiliadoDe('mlComum')} />
+        <PainelCanal canal="shopee" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} afiliado={afiliadoDe('shopee')} />
+        <PainelCanal canal="tiktok" entrada={entrada} precoTeste={precoTeste} cfg={cfg} unidades={unidades} vendasDia={vendasDia} afiliado={afiliadoDe('tiktok')} />
       </div>
 
       <p className="text-xs text-tinta-fraca">
