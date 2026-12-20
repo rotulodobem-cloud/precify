@@ -7,6 +7,10 @@ import { lerConfigLoja } from '@/lib/configLoja'
 import { lerConfigMkt } from '@/lib/configMkt'
 import { montarSugestoes, lerPrecosFarol, lerRentabilidade } from '@/lib/giroEstoque'
 import { CANAIS_CHEIO, type CanalId, type VariaveisCanal } from '@/lib/precoCheio'
+import { lerMeusAnuncios } from '@/lib/meusAnuncios'
+import { carregarProdutos, entradaDoVinculo } from '@/lib/concorrentes'
+import { gramasDoTitulo, unidadesDoTitulo } from '@/lib/concorrentesTexto'
+import { gramasDoSku } from '@/lib/afiliado'
 
 const CHAVE = 'preco_cheio'
 
@@ -148,6 +152,54 @@ export interface ProdutoCheio {
   precoAtual: number | null
 }
 
+/** Anúncio próprio num marketplace: o pacote que é vendido, com o preço praticado e o custo do pacote. */
+export interface AnuncioCheio {
+  canal: 'ml' | 'shopee' | 'tiktok'
+  chave: string; sku: string; titulo: string
+  gramas: number | null; unidades: number
+  /** custo do pacote anunciado (não do kg) */
+  custo: number
+  /** peso do pacote em kg (o envio do Full depende dele) */
+  pesoKg: number
+  preco: number
+  /** de onde veio o preço */
+  origem: 'anuncio' | 'venda' | 'referencia_shopee'
+}
+
+/** Anúncios próprios com preço e custo do pacote. No TikTok, sem anúncios ligados ao sistema, vale o preço da Shopee como referência. */
+async function anunciosProprios(): Promise<{ anuncios: AnuncioCheio[]; mlSemFull: number; semConta: number }> {
+  const meus = await lerMeusAnuncios()
+  const lista: { canal: AnuncioCheio['canal']; origem: AnuncioCheio['origem']; skuAnuncio: string; titulo: string; preco: number }[] = []
+  let mlSemFull = 0
+  for (const a of meus.ml.values()) {
+    if (!a.ativo || !a.sku || !a.preco) continue
+    if (!a.full) { mlSemFull++; continue }
+    lista.push({ canal: 'ml', origem: 'anuncio', skuAnuncio: a.sku, titulo: a.titulo ?? a.sku, preco: a.preco })
+  }
+  for (const s of meus.shopeePrecos) {
+    lista.push({ canal: 'shopee', origem: 'venda', skuAnuncio: s.sku, titulo: s.titulo ?? s.sku, preco: s.preco })
+    lista.push({ canal: 'tiktok', origem: 'referencia_shopee', skuAnuncio: s.sku, titulo: s.titulo ?? s.sku, preco: s.preco })
+  }
+  const base = (sku: string) => sku.split('-')[0].trim()
+  const produtos = await carregarProdutos([...new Set(lista.map(l => base(l.skuAnuncio)))])
+  const vistos = new Set<string>()
+  const anuncios: AnuncioCheio[] = []
+  let semConta = 0
+  for (const l of lista) {
+    const sku = base(l.skuAnuncio)
+    const p = produtos.get(sku)
+    const gramas = p?.tipo === 'granel' ? (gramasDoTitulo(l.titulo) ?? gramasDoSku(l.skuAnuncio)) : null
+    const unidades = p?.tipo === 'kit' ? 1 : unidadesDoTitulo(l.titulo)
+    const e = entradaDoVinculo(p, { sku, gramas, unidades })
+    if (!e) { semConta++; continue }
+    const chave = `${l.canal}|${sku}|${gramas ?? 0}|${unidades}`
+    if (vistos.has(chave)) continue
+    vistos.add(chave)
+    anuncios.push({ canal: l.canal, chave, sku, titulo: l.titulo, gramas, unidades, custo: Math.round(e.custo * 100) / 100, pesoKg: e.pesoKg, preco: l.preco, origem: l.origem })
+  }
+  return { anuncios, mlSemFull, semConta }
+}
+
 const dia = (d: Date) => d.toISOString().slice(0, 10)
 
 /** Participação de cada canal no faturamento dos últimos 90 dias (em %). null se o Farol não respondeu. */
@@ -168,8 +220,9 @@ async function participacao90d(): Promise<Record<CanalId, number> | null> {
 }
 
 export async function dadosDoNegocio() {
-  const [config, loja, sug, precos, participacaoFarol] = await Promise.all([
+  const [config, loja, sug, precos, participacaoFarol, proprios] = await Promise.all([
     lerConfigCheio(), lerConfigLoja(), montarSugestoes(30), lerPrecosFarol(false).catch(() => []), participacao90d(),
+    anunciosProprios().catch(() => ({ anuncios: [] as AnuncioCheio[], mlSemFull: 0, semConta: 0 })),
   ])
   const precoDe = new Map(precos.map(p => [p.sku, p.preco]))
   // os kits não entram: a venda deles já está somada nos componentes
@@ -183,6 +236,9 @@ export async function dadosDoNegocio() {
   return {
     config, simples: loja.imposto, produtos,
     participacaoFarol,
+    anuncios: proprios.anuncios, mlSemFull: proprios.mlSemFull, anunciosSemConta: proprios.semConta,
+    // as taxas dos marketplaces são as mesmas da tela Precificar marketplaces
+    configMkt: await lerConfigMkt(),
     semCusto: sug.itens.filter(i => i.venda90d > 0 && !(i.custoRef && i.custoRef > 0)).length,
   }
 }
