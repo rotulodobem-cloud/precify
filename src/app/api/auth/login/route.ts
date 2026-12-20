@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { cookieValueForRole, Role } from '@/lib/auth'
+import { conferirFuncionario } from '@/lib/loginFuncionario'
 
 const LIMITE_TENTATIVAS = 5
 const JANELA_MS = 10 * 60 * 1000 // 10 minutos
@@ -30,6 +31,10 @@ export async function POST(req: NextRequest) {
   let role: Role | null = null
   if (u && process.env.ADMIN_USER && u === process.env.ADMIN_USER && p === process.env.ADMIN_PASSWORD) {
     role = 'admin'
+  }
+  // login do funcionário, criado pela dona da loja em Configurações
+  if (!role && u !== process.env.ADMIN_USER && (await conferirFuncionario(u, p).catch(() => false))) {
+    role = 'funcionario'
   }
 
   if (!role) {

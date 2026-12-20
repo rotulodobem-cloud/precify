@@ -10,7 +10,25 @@ import { CANAIS_CHEIO, type CanalId, type VariaveisCanal } from '@/lib/precoChei
 
 const CHAVE = 'preco_cheio'
 
-export interface GastoFixo { nome: string; valor: number }
+/** `dre` = linha do DRE do Farol de onde o valor vem (100 publicidade, 110 fixos dos canais, 120 compartilhados, 130 a classificar) */
+export interface GastoFixo { nome: string; valor: number; dre?: number }
+export const LINHAS_DRE = [110, 120, 100, 130]
+
+export interface FixosDoDre { inicio: string; fim: string; linhas: { ordem: number; linha: string; media_mes: number }[] }
+
+/** Média mensal dos gastos fixos nos últimos 3 meses fechados do DRE do Farol (consulta só de leitura). */
+export async function lerFixosDoDre(): Promise<FixosDoDre> {
+  const { FAROL_URL, FAROL_ANON_KEY, FAROL_CHAVE_LEITURA } = process.env
+  if (!FAROL_URL || !FAROL_ANON_KEY || !FAROL_CHAVE_LEITURA) throw new Error('A ligação com o Farol não está configurada neste servidor.')
+  const r = await fetch(`${FAROL_URL}/rest/v1/rpc/precify_gastos_fixos`, {
+    method: 'POST', cache: 'no-store',
+    headers: { apikey: FAROL_ANON_KEY, Authorization: `Bearer ${FAROL_ANON_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_chave: FAROL_CHAVE_LEITURA }),
+  })
+  if (!r.ok) throw new Error(`O Farol não respondeu (erro ${r.status}).`)
+  const j = (await r.json()) as FixosDoDre
+  return { inicio: j.inicio, fim: j.fim, linhas: (j.linhas ?? []).filter(l => LINHAS_DRE.includes(l.ordem) && Number.isFinite(Number(l.media_mes))).map(l => ({ ...l, media_mes: Math.max(0, Number(l.media_mes)) })) }
+}
 export interface ConfigCheio {
   margem: number
   fixos: GastoFixo[]
@@ -25,10 +43,10 @@ export interface ConfigCheio {
 
 /** Gastos fixos de partida: média mensal do DRE do Farol de set a nov/2026, por grupo. A dona da loja detalha depois. */
 const FIXOS_INICIAIS: GastoFixo[] = [
-  { nome: 'Fixos das lojas e canais (pessoal, aluguel, sistemas) — média DRE set-nov/26', valor: 43071.67 },
-  { nome: 'Fixos compartilhados (contador, financeiro, administrativo) — média DRE set-nov/26', valor: 9000.14 },
-  { nome: 'Publicidade (Google, Meta e ads dos marketplaces) — média DRE set-nov/26', valor: 11696.46 },
-  { nome: 'Despesas ainda sem classificação no DRE — média set-nov/26', valor: 2677.79 },
+  { nome: 'Fixos das lojas e canais (pessoal, aluguel, sistemas) — média DRE set-nov/26', valor: 43071.67, dre: 110 },
+  { nome: 'Fixos compartilhados (contador, financeiro, administrativo) — média DRE set-nov/26', valor: 9000.14, dre: 120 },
+  { nome: 'Publicidade (Google, Meta e ads dos marketplaces) — média DRE set-nov/26', valor: 11696.46, dre: 100 },
+  { nome: 'Despesas ainda sem classificação no DRE — média set-nov/26', valor: 2677.79, dre: 130 },
   { nome: 'Provisão de 13º (1/12 por mês)', valor: 0 },
   { nome: 'Provisão de férias (1/12 por mês)', valor: 0 },
 ]
@@ -69,7 +87,8 @@ function mesclar(base: ConfigCheio, o: unknown, estrito: boolean): ConfigCheio {
       const valor = reais(f?.valor)
       if (!nome) continue
       if (valor == null) { erro(`Valor inválido em "${nome}".`); continue }
-      lista.push({ nome, valor })
+      const dre = LINHAS_DRE.includes(Number(f?.dre)) ? Number(f.dre) : undefined
+      lista.push(dre ? { nome, valor, dre } : { nome, valor })
     }
     cfg.fixos = lista
   }

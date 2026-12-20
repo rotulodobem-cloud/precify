@@ -86,7 +86,8 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
   const [busca, setBusca] = useState('')
   const [soAlerta, setSoAlerta] = useState(false)
   // rascunhos de edição
-  const [fixos, setFixos] = useState<{ nome: string; valor: string }[]>([])
+  const [fixos, setFixos] = useState<{ nome: string; valor: string; dre?: number }[]>([])
+  const [puxando, setPuxando] = useState(false)
   const [vars, setVars] = useState<Record<string, string>>({})
   const [margemTxt, setMargemTxt] = useState('20')
   // simulação
@@ -96,7 +97,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
 
   const aplicar = (dados: Dados) => {
     setD(dados)
-    setFixos(dados.config.fixos.map(f => ({ nome: f.nome, valor: f.valor.toFixed(2).replace('.', ',') })))
+    setFixos(dados.config.fixos.map(f => ({ nome: f.nome, valor: f.valor.toFixed(2).replace('.', ','), dre: f.dre })))
     setMargemTxt(String(+(dados.config.margem * 100).toFixed(2)).replace('.', ','))
     setVars(Object.fromEntries(CANAIS_CHEIO.flatMap(c => CAMPOS_VARIAVEIS.map(f => {
       const v = dados.config.canais[c.id][f.chave]
@@ -156,6 +157,39 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
     return linhas.filter(l => (!b || l.p.nome.toLowerCase().includes(b) || l.p.sku.toLowerCase().includes(b)) && (!soAlerta || l.alerta))
       .sort((a, b2) => b2.p.custo * b2.p.qtdMes - a.p.custo * a.p.qtdMes)
   }, [linhas, busca, soAlerta])
+
+  // Traz do DRE do Farol a média dos últimos 3 meses fechados. Só preenche a lista: grava quem clicar em Salvar.
+  const NOME_DRE: Record<number, [string, RegExp]> = {
+    110: ['Fixos das lojas e canais (pessoal, aluguel, sistemas)', /fixos das lojas|atribu/i],
+    120: ['Fixos compartilhados (contador, financeiro, administrativo)', /compartilhad/i],
+    100: ['Publicidade (Google, Meta e ads dos marketplaces)', /publicidade/i],
+    130: ['Despesas ainda sem classificação no DRE', /classifica/i],
+  }
+  const atualizarPeloDre = async () => {
+    setPuxando(true); setErro(''); setOk('')
+    try {
+      const r = await fetch('/api/preco-cheio/dre')
+      const j = await r.json().catch(() => ({}))
+      if (r.status === 401) { onTrancar(); return }
+      if (!r.ok) { setErro(j.error ?? 'Não foi possível ler o DRE.'); return }
+      const mes = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' }).replace('. de ', '/').replace('.', '')
+      const periodo = `média DRE ${mes(j.inicio)} a ${mes(j.fim)}`
+      setFixos(lista => {
+        const nova = [...lista]
+        for (const l of j.linhas as { ordem: number; media_mes: number }[]) {
+          const [nome, padrao] = NOME_DRE[l.ordem] ?? [null, null]
+          if (!nome) continue
+          const valor = Number(l.media_mes).toFixed(2).replace('.', ',')
+          const i = nova.findIndex(f => f.dre === l.ordem || (f.dre == null && padrao!.test(f.nome) && /dre/i.test(f.nome)))
+          const item = { nome: `${nome} — ${periodo}`, valor, dre: l.ordem }
+          if (i >= 0) nova[i] = item; else nova.unshift(item)
+        }
+        return nova
+      })
+      setOk('Valores do DRE trazidos para a lista. Confira e clique em "Salvar gastos fixos" para valer.')
+    } catch { setErro('Sem conexão com o servidor.') }
+    finally { setPuxando(false) }
+  }
 
   const alternarEstrategico = (sku: string) => {
     if (!c) return
@@ -258,28 +292,27 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
           <table className="w-full">
             <thead className="tbl-head"><tr>
               <th className="th w-8" title="Produto estratégico (de entrada): fica abaixo da meta de propósito e não gera alerta" /><th className="th">Produto</th>
-              <th className="th-r">Custo</th><th className="th-r">Vende/mês</th><th className="th-r">Preço atual</th><th className="th-r">Preço calculado</th><th className="th-r" title="Preço do concorrente na loja online; vale também para a loja física">Preço do mercado</th>
-              <th className="th-r">Diferença</th><th className="th-r">Markup atual</th><th className="th-r">Margem de contribuição</th><th className="th">Situação</th>
+              <th className="th-r">Preço atual</th><th className="th-r">Preço calculado</th><th className="th-r" title="Preço do concorrente na loja online; vale também para a loja física">Mercado</th>
+              <th className="th-r">Markup</th><th className="th-r" title="Margem de contribuição: preço menos custo e gastos variáveis">Contribuição</th><th className="th">Situação</th>
             </tr></thead>
             <tbody className="divide-y divide-gray-50">
               {visiveis.slice(0, 400).map(({ p, calc, s, mercado, sMercado, estrategico, alerta }) => (
                 <tr key={p.sku} className="tr-row">
                   <td className="td"><button onClick={() => alternarEstrategico(p.sku)} title={estrategico ? 'Produto estratégico: clique para desmarcar' : 'Marcar como produto estratégico'}>
                     <Star size={14} className={estrategico ? 'text-atencao fill-current' : 'text-gray-300 hover:text-atencao'} /></button></td>
-                  <td className="td"><div className="text-sm font-medium text-tinta">{p.nome}</div><div className="text-[11px] text-tinta-fraca font-mono">{p.sku}</div></td>
-                  <td className="td-r tabular-nums text-xs">{brl(p.custo)}<span className="text-tinta-fraca">/{p.unidade}</span></td>
-                  <td className="td-r tabular-nums text-xs">{p.qtdMes.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} {p.unidade}</td>
+                  <td className="td max-w-[17rem]"><div className="text-sm font-medium text-tinta truncate" title={p.nome}>{p.nome}</div>
+                    <div className="text-[11px] text-tinta-fraca"><span className="font-mono">{p.sku}</span> · custo {brl(p.custo)}/{p.unidade} · vende {p.qtdMes.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} {p.unidade}/mês</div></td>
                   <td className="td-r tabular-nums">{brl(p.precoAtual)}</td>
-                  <td className="td-r tabular-nums font-bold text-rdb-800">{calc != null ? brl(calc) : <span className="text-xs font-normal text-atencao">não fecha</span>}</td>
+                  <td className="td-r tabular-nums"><div className="font-bold text-rdb-800">{calc != null ? brl(calc) : <span className="text-xs font-normal text-atencao">não fecha</span>}</div>
+                    {calc != null && p.precoAtual ? <div className={`text-[11px] ${p.precoAtual < calc ? 'text-perigo' : 'text-ok'}`} title="Seu preço atual em relação ao calculado">atual {pct(p.precoAtual / calc - 1)}</div> : null}</td>
                   <td className="td-r">
-                    <input key={p.sku + (mercado ?? '')} className="inp-sm w-20 text-right" inputMode="decimal" placeholder="—" defaultValue={mercado != null ? mercado.toFixed(2).replace('.', ',') : ''}
+                    <input key={p.sku + (mercado ?? '')} className="inp-sm w-[4.5rem] text-right" inputMode="decimal" placeholder="—" defaultValue={mercado != null ? mercado.toFixed(2).replace('.', ',') : ''}
                       onBlur={e => { const t = e.target.value.trim(); const v = t === '' ? null : num(t); if (t !== '' && (v == null || v <= 0)) { e.target.value = ''; return } if ((v ?? null) !== (mercado ?? null)) salvar({ mercado: { [p.sku]: v } }, 'Preço de mercado anotado.') }}
                       onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
                     {sMercado && <div className={`text-[11px] tabular-nums ${sMercado.lucroPct < 0 ? 'text-perigo' : sMercado.lucroPct < c.cfg.margem ? 'text-atencao' : 'text-ok'}`} title="Margem de lucro se você vendesse pelo preço do mercado">lucro {pct(sMercado.lucroPct)}</div>}
                   </td>
-                  <td className={`td-r tabular-nums text-xs ${calc != null && p.precoAtual != null && p.precoAtual < calc ? 'text-perigo' : 'text-ok'}`}>{calc != null && p.precoAtual ? pct(p.precoAtual / calc - 1) : '—'}</td>
                   <td className="td-r tabular-nums">{dec(s?.markup)}</td>
-                  <td className={`td-r tabular-nums text-xs ${s && s.mcValor < 0 ? 'text-perigo font-bold' : ''}`}>{s ? `${brl(s.mcValor)} · ${pct(s.mcPct)}` : '—'}</td>
+                  <td className={`td-r tabular-nums text-xs ${s && s.mcValor < 0 ? 'text-perigo font-bold' : ''}`}>{s ? <>{brl(s.mcValor)}<div className="text-[11px] text-tinta-fraca">{pct(s.mcPct)}</div></> : '—'}</td>
                   <td className="td">{alerta ? <span className={`text-[11px] font-semibold rounded-full border px-2 py-0.5 whitespace-nowrap ${ROTULO_ALERTA[alerta].cls}`}>{ROTULO_ALERTA[alerta].txt}</span>
                     : estrategico ? <span className="text-[11px] text-atencao">estratégico</span> : s ? <span className="text-[11px] text-ok">dentro da meta</span> : <span className="text-[11px] text-tinta-fraca">sem preço</span>}</td>
                 </tr>
@@ -330,15 +363,18 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
             </div>
           ))}
           <div className="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-rdb-100">
-            <button className="btn-ghost text-xs" onClick={() => setFixos(l => [...l, { nome: '', valor: '0,00' }])}><Plus size={13} /> Adicionar gasto</button>
+            <div className="flex gap-2">
+              <button className="btn-ghost text-xs" onClick={() => setFixos(l => [...l, { nome: '', valor: '0,00' }])}><Plus size={13} /> Adicionar gasto</button>
+              <button className="btn-ghost text-xs" onClick={atualizarPeloDre} disabled={puxando} title="Traz do DRE do Farol a média dos últimos 3 meses fechados">{puxando ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar pelo DRE</button>
+            </div>
             <div className="text-sm">Total: <strong className="text-lg">{brl(fixos.reduce((s, f) => s + (num(f.valor) ?? 0), 0))}</strong> por mês</div>
             <button className="btn-primary" onClick={() => {
               const lista: GastoFixo[] = []
-              for (const f of fixos) { if (!f.nome.trim()) continue; const v = num(f.valor); if (v == null || v < 0) { setErro(`Valor inválido em "${f.nome}".`); return } lista.push({ nome: f.nome.trim(), valor: v }) }
+              for (const f of fixos) { if (!f.nome.trim()) continue; const v = num(f.valor); if (v == null || v < 0) { setErro(`Valor inválido em "${f.nome}".`); return } lista.push(f.dre ? { nome: f.nome.trim(), valor: v, dre: f.dre } : { nome: f.nome.trim(), valor: v }) }
               salvar({ fixos: lista }, 'Gastos fixos salvos. Todos os preços foram recalculados.')
             }}>Salvar gastos fixos</button>
           </div>
-          <p className="text-xs text-tinta-fraca">Os primeiros valores vieram do DRE do Farol (média de setembro a novembro de 2026), agrupados. Troque pelos seus itens detalhados quando quiser.</p>
+          <p className="text-xs text-tinta-fraca">&quot;Atualizar pelo DRE&quot; troca só as quatro linhas que vêm do DRE do Farol (lojas e canais, compartilhados, publicidade e sem classificação) pela média dos últimos 3 meses fechados. As linhas que você criou, como as provisões, ficam como estão. Nada muda nos preços até você salvar.</p>
         </div>
       )}
 

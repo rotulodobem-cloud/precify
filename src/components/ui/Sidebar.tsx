@@ -8,6 +8,14 @@ import {
 } from 'lucide-react'
 import { EVENTO_ABRIR_BUSCA } from '@/components/ui/BuscaGlobal'
 import type { Role } from '@/lib/auth'
+import { funcionarioAbreTela } from '@/lib/permissoes'
+
+const LINKS_FUNCIONARIO = [
+  { href: '/compras',                 label: 'Compras',                 icon: ShoppingCart },
+  { href: '/importar',                label: 'Importar compras',        icon: Upload },
+  { href: '/precificar-marketplaces', label: 'Precificar marketplaces', icon: Leaf },
+  { href: '/palavras-chave',          label: 'Palavras-chave',          icon: Search },
+]
 
 const links = [
   { href: '/',               label: 'Painel',         icon: LayoutDashboard },
@@ -66,7 +74,7 @@ export default function Sidebar({ role }: { role: Role | null }) {
 
       {/* Nav */}
       <nav className="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto">
-        {links.map((item, i) => {
+        {(role === 'funcionario' ? LINKS_FUNCIONARIO.filter(l => funcionarioAbreTela(l.href)) : links).map((item, i) => {
           if ('divider' in item && item.divider) {
             return (
               <div key={i} className="pt-3 pb-1 px-3">
@@ -89,7 +97,7 @@ export default function Sidebar({ role }: { role: Role | null }) {
       </nav>
 
       {/* Export */}
-      <div className="px-2 pb-3 border-t border-rdb-700/60 pt-3">
+      <div className={`px-2 pb-3 border-t border-rdb-700/60 pt-3 ${role === 'funcionario' ? 'hidden' : ''}`}>
         <a href="/api/exportar"
           className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-rdb-200 hover:bg-rdb-700 hover:text-white transition-all">
           <Download size={15} />

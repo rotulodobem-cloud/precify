@@ -3,7 +3,7 @@
 // na tela onde é usado; aqui ficam os valores de hoje e o caminho até lá.
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Store, Leaf, CreditCard, KeyRound, ShoppingBag, ArrowRight, Landmark, Check } from 'lucide-react'
+import { Store, Leaf, CreditCard, KeyRound, ShoppingBag, ArrowRight, Landmark, Check, UserRound } from 'lucide-react'
 import { Spinner } from '@/components/ui'
 import type { ConfigLoja } from '@/lib/precificacaoLoja'
 import type { ConfigMkt } from '@/lib/precificacaoMkt'
@@ -46,6 +46,28 @@ export default function ConfiguracoesPage() {
   const [impostoTxt, setImpostoTxt] = useState('')
   const [salvandoImp, setSalvandoImp] = useState(false)
   const [msgImp, setMsgImp] = useState<{ ok: boolean; texto: string } | null>(null)
+
+  // login do funcionário
+  const [funcAtual, setFuncAtual] = useState<string | null>(null)
+  const [funcUsuario, setFuncUsuario] = useState('')
+  const [funcSenha, setFuncSenha] = useState('')
+  const [msgFunc, setMsgFunc] = useState<{ ok: boolean; texto: string } | null>(null)
+  useEffect(() => {
+    fetch('/api/auth/funcionario').then(r => (r.ok ? r.json() : null)).then(d => { if (d) { setFuncAtual(d.usuario); setFuncUsuario(d.usuario ?? '') } }).catch(() => {})
+  }, [])
+  const salvarFuncionario = async () => {
+    setMsgFunc(null)
+    const r = await fetch('/api/auth/funcionario', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usuario: funcUsuario, senha: funcSenha }) })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) { setMsgFunc({ ok: false, texto: d.error ?? 'Não foi possível salvar.' }); return }
+    setFuncAtual(d.usuario); setFuncSenha('')
+    setMsgFunc({ ok: true, texto: `Login "${d.usuario}" salvo. Passe o usuário e a senha para o funcionário.` })
+  }
+  const removerFuncionario = async () => {
+    if (!window.confirm('Remover o login do funcionário? Ele deixa de conseguir entrar.')) return
+    const r = await fetch('/api/auth/funcionario', { method: 'DELETE' })
+    if (r.ok) { setFuncAtual(null); setFuncUsuario(''); setFuncSenha(''); setMsgFunc({ ok: true, texto: 'Login do funcionário removido.' }) }
+  }
 
   const salvarImposto = async () => {
     const v = parseFloat(impostoTxt.replace(',', '.'))
@@ -99,6 +121,24 @@ export default function ConfiguracoesPage() {
               </button>
             </div>
             {msgImp && <p className={`text-sm mt-2 font-medium ${msgImp.ok ? 'text-ok' : 'text-perigo'}`}>{msgImp.texto}</p>}
+          </div>
+        </div>
+      </section>
+
+      <section className="card p-5">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-lg bg-rdb-50 text-rdb-700 flex items-center justify-center shrink-0"><UserRound size={17} /></div>
+          <div className="flex-1">
+            <h2 className="font-semibold text-tinta">Login do funcionário</h2>
+            <p className="text-sm text-tinta-fraca mt-0.5">Um segundo login, que só abre <strong>Compras</strong> (lançar e importar), <strong>Precificar marketplaces</strong> e <strong>Palavras-chave</strong>. Não vê o Painel, a Calculadora completa, a loja e o site, afiliados nem as configurações, e não muda parâmetros.</p>
+            <p className="text-sm mt-2">{funcAtual ? <>Login ativo: <strong>{funcAtual}</strong></> : <span className="text-tinta-fraca">Ainda não existe login de funcionário.</span>}</p>
+            <div className="flex items-end gap-2 mt-2 flex-wrap">
+              <div><label className="lbl">Usuário</label><input className="inp w-44" value={funcUsuario} autoComplete="off" onChange={e => setFuncUsuario(e.target.value.replace(/\s/g, ''))} placeholder="ex.: compras" /></div>
+              <div><label className="lbl">{funcAtual ? 'Senha nova' : 'Senha'} (mínimo 8)</label><input className="inp w-52" type="password" autoComplete="new-password" value={funcSenha} onChange={e => setFuncSenha(e.target.value)} /></div>
+              <button className="btn-primary" onClick={salvarFuncionario}><Check size={14} /> {funcAtual ? 'Trocar login' : 'Criar login'}</button>
+              {funcAtual && <button className="btn-ghost text-xs" onClick={removerFuncionario}>Remover</button>}
+            </div>
+            {msgFunc && <p className={`text-sm mt-2 font-medium ${msgFunc.ok ? 'text-ok' : 'text-perigo'}`}>{msgFunc.texto}</p>}
           </div>
         </div>
       </section>

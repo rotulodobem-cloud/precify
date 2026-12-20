@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { roleFromCookie } from '@/lib/auth'
+import { funcionarioAbreTela, funcionarioChamaRota, INICIO_FUNCIONARIO } from '@/lib/permissoes'
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
@@ -18,6 +19,15 @@ export function middleware(request: NextRequest) {
   if (!role) {
     if (isApi) return NextResponse.json({ error: 'Não autenticado' }, { status: 401 })
     return NextResponse.redirect(new URL('/login', request.url))
+  }
+
+  // funcionário: só o que está liberado em lib/permissoes.ts; o resto é negado
+  if (role === 'funcionario') {
+    if (isApi) {
+      if (!funcionarioChamaRota(pathname, request.method)) return NextResponse.json({ error: 'Seu login não tem acesso a isso.' }, { status: 403 })
+    } else if (!funcionarioAbreTela(pathname)) {
+      return NextResponse.redirect(new URL(INICIO_FUNCIONARIO, request.url))
+    }
   }
 
   return NextResponse.next()
