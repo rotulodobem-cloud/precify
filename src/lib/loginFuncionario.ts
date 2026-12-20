@@ -87,3 +87,11 @@ export async function conferirFuncionario(usuario: string, senha: string): Promi
   const a = Buffer.from(resumo(senha, g.sal)), b = Buffer.from(g.hash)
   return usuario === g.usuario && a.length === b.length && crypto.timingSafeEqual(a, b)
 }
+
+/** Nome do login que está fazendo o pedido: o da dona da loja ou o do funcionário. null se não deu para saber. */
+export async function quemEstaLogado(cookie: string | undefined): Promise<string | null> {
+  const segredo = process.env.NEXTAUTH_SECRET
+  if (cookie && segredo && cookie === `${segredo}|admin`) return process.env.ADMIN_USER || 'admin'
+  if (await sessaoFuncionarioValida(cookie).catch(() => false)) return (await ler())?.usuario ?? null
+  return null
+}

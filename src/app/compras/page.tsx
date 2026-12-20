@@ -36,6 +36,8 @@ interface Compra {
   numeroNF: string | null; numeroPedido: string | null
   /** quando o lançamento foi feito no sistema (a data da nota fica em dataCompra) */
   createdAt?: string
+  /** login de quem lançou */
+  lancadoPor?: string | null
 }
 
 type LinhaVariacao = { sku: string; produto: string; custoAnt: number | null; custoAtual: number; variacaoPct: number | null; status: string; nCompras: number }
@@ -776,7 +778,8 @@ function ComprasContent() {
                 {compras.map(c => (
                   <tr key={c.id} className={`tr-row ${c.statusVariacao === 'AUMENTOU > 5%' ? 'bg-red-50/40' : ''}`}>
                     <td className="td text-xs text-gray-500">{dt(c.dataCompra)}</td>
-                    <td className="td text-xs text-gray-500 whitespace-nowrap" title="Dia e hora em que a compra foi lançada no sistema">{c.createdAt ? new Date(c.createdAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
+                    <td className="td text-xs text-gray-500 whitespace-nowrap" title="Dia e hora em que a compra foi lançada no sistema">{c.createdAt ? new Date(c.createdAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}
+                      {c.lancadoPor && <div className="text-[11px] font-medium text-gray-700">por {c.lancadoPor}</div>}</td>
                     <td className="td">
                       <div className="font-mono text-xs font-bold text-rdb-700">{c.skuPrincipal}</div>
                       <div className="text-xs text-gray-700">{c.nomeProduto}</div>

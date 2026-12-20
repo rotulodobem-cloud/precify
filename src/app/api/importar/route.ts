@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import * as XLSX from 'xlsx'
 import { saveCompra } from '@/lib/saveCompra'
 import { skuDoCadastro, criticarCusto, textoDaCritica } from '@/lib/criticaCompra'
+import { quemEstaLogado } from '@/lib/loginFuncionario'
 
 function parseExcelDate(v: unknown): Date | null {
   if (!v) return null
@@ -23,7 +24,7 @@ function s(v: unknown): string {
 }
 
 // ─── Importar CONTROLE_DE_COMPRAS ────────────────────────────
-async function importarCompras(wb: XLSX.WorkBook) {
+async function importarCompras(wb: XLSX.WorkBook, lancadoPor: string | null) {
   const sheetName = wb.SheetNames.find(n => n.toLowerCase().includes('compra')) ?? wb.SheetNames[0]
   const ws = wb.Sheets[sheetName]
   const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' })
@@ -68,6 +69,7 @@ async function importarCompras(wb: XLSX.WorkBook) {
         precoVenda: pVenda,
         impostoPct: imposto > 1 ? imposto / 100 : imposto,
         fonte: 'xlsx',
+        lancadoPor,
       })
 
       custosAtualizados.add(skuRaw)
@@ -90,7 +92,7 @@ export async function POST(req: NextRequest) {
   const buf = Buffer.from(await file.arrayBuffer())
   const wb  = XLSX.read(buf, { type: 'buffer', cellDates: false })
 
-  const resultado = await importarCompras(wb) as Record<string, unknown>
+  const resultado = await importarCompras(wb, await quemEstaLogado(req.cookies.get('precify_auth')?.value)) as Record<string, unknown>
   resultado.tipo = 'compras'
   resultado.mensagem = `${resultado.importados} compras importadas. Custos de ${resultado.custosAtualizados} produtos atualizados automaticamente.`
 

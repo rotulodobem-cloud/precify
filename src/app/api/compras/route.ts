@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import db from '@/lib/db'
 import { skuDoCadastro, criticarCusto } from '@/lib/criticaCompra'
+import { quemEstaLogado } from '@/lib/loginFuncionario'
 import { round2 } from '@/lib/calculos'
 import { saveCompra } from '@/lib/saveCompra'
 
@@ -71,6 +72,7 @@ export async function POST(req: NextRequest) {
   const freteTotal = parseFloat(b.frete ?? 0)
   const somaCusto  = itens.reduce((s, it) => s + parseFloat(String(it.custoTotal)), 0)
 
+  const lancadoPor = await quemEstaLogado(req.cookies.get('precify_auth')?.value)
   const compras = []
   for (const it of itens) {
     const custoItem = parseFloat(String(it.custoTotal))
@@ -83,6 +85,7 @@ export async function POST(req: NextRequest) {
       frete: freteItem, outrosCustos: parseFloat(String(it.outrosCustos ?? 0)),
       precoVenda: it.precoVenda ? parseFloat(String(it.precoVenda)) : null,
       numeroNF: b.numeroNF || undefined, numeroPedido: b.numeroPedido || undefined,
+      lancadoPor,
     })
     compras.push(compra)
   }

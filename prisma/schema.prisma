@@ -89,6 +89,7 @@ model Compra {
   margem           Float?
   statusFinanceiro String?
   fonte            String   @default("manual")
+  lancadoPor       String?  // login de quem fez o lançamento (dona da loja ou funcionário)
   numeroNF         String?
   numeroPedido     String?
   createdAt        DateTime @default(now())

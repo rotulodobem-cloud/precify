@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import db from '@/lib/db'
 import { skuDoCadastro, criticarCusto } from '@/lib/criticaCompra'
+import { quemEstaLogado } from '@/lib/loginFuncionario'
 
 const VARIACOES_PADRAO = [
   { sufixo: '0100', nome: '100g',  pesoGramas: 100  },
@@ -26,6 +27,7 @@ export async function POST(req: NextRequest) {
 
   // Travas: código em maiúsculas e sem espaço; custo mais de 3 vezes diferente da última
   // compra não sobe sem conferência. Nada é gravado enquanto houver crítica pendente.
+  const lancadoPor = await quemEstaLogado(req.cookies.get('precify_auth')?.value)
   const jaConferidos = new Set(Array.isArray(confirmados) ? confirmados.map(String) : [])
   const criticas = []
   for (const linha of linhas) {
@@ -155,6 +157,7 @@ export async function POST(req: NextRequest) {
           margem:          null,
           statusFinanceiro: linha.precoVenda ? 'Com preço' : 'Sem preço de venda',
           fonte:           'importacao',
+          lancadoPor,
         },
       })
 

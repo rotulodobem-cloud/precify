@@ -35,6 +35,8 @@ export async function saveCompra(data: {
   quantidade: number; custoTotal: number; frete?: number; outrosCustos?: number
   precoVenda?: number | null; impostoPct?: number; fonte?: string
   numeroNF?: string; numeroPedido?: string
+  /** login de quem está lançando */
+  lancadoPor?: string | null
 }) {
   // código digitado em minúscula não pode criar um produto duplicado: vale o que já está cadastrado
   const existente = await db.produto.findFirst({ where: { skuPrincipal: { equals: data.skuPrincipal.trim(), mode: 'insensitive' } }, select: { skuPrincipal: true } })
@@ -102,6 +104,7 @@ export async function saveCompra(data: {
       precoVenda: data.precoVenda ?? null,
       impostoPct: imposto, margem, statusFinanceiro,
       fonte: data.fonte ?? 'manual',
+      lancadoPor: data.lancadoPor ?? null,
       numeroNF: data.numeroNF || null,
       numeroPedido: data.numeroPedido || null,
     },
