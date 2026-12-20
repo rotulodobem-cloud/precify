@@ -143,6 +143,11 @@ function ComprasContent() {
   const [formForn, setFormForn]   = useState(emptyForn)
   const [saving, setSaving]       = useState(false)
   const [error, setError]         = useState('')
+  // travas do lançamento: aviso de código ajustado e críticas de custo que precisam de conferência na nota
+  const [avisoSku, setAvisoSku]   = useState<number | null>(null)
+  interface CriticaCusto { sku: string; produto: string; custoLancado: number; quantidade: number; custoTotal: number; ultimoCusto: number; ultimaData: string; ultimaQuantidade: number; ultimoFornecedor: string; subiu: boolean; vezes: number }
+  const [criticas, setCriticas]   = useState<CriticaCusto[]>([])
+  const [conferidos, setConferidos] = useState<Record<string, boolean>>({})
   const [errorForn, setErrorForn] = useState('')
   const [editModal, setEditModal] = useState<Compra | null>(null)
   const [editForm, setEditForm]   = useState(emptyFormCompra)
@@ -314,8 +319,15 @@ function ComprasContent() {
     try {
       const r = await fetch('/api/compras', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formCompra, itens: itensValidos }),
+        body: JSON.stringify({ ...formCompra, itens: itensValidos, confirmados: Object.keys(conferidos).filter(k => conferidos[k]) }),
       })
+      if (r.status === 409) {
+        // valor muito diferente da última compra: nada foi salvo, a pessoa precisa conferir a nota
+        const d = await r.json().catch(() => ({}))
+        setCriticas(d.criticas ?? [])
+        setError('Nada foi salvo ainda. Confira na nota fiscal os valores destacados em vermelho.')
+        return
+      }
       if (!r.ok) {
         // resposta pode não ser JSON (ex.: timeout 504 da Vercel)
         const d = await r.json().catch(() => ({}))
@@ -330,6 +342,7 @@ function ComprasContent() {
         em: new Date().toISOString(),
       }
       gravarLocal(CHAVE_ULTIMO, ultimo); setUltimoLanc(ultimo)
+      setCriticas([]); setConferidos({})
       setModal(false)
       setFormCompra(emptyFormCompra)
       setItensCompra([{ ...emptyItem }])
@@ -1515,8 +1528,16 @@ function ComprasContent() {
                     <div className="flex-1 grid grid-cols-2 gap-2">
                       <div className="relative">
                         <label className="lbl">SKU Principal *</label>
-                        <input className="inp pr-7" value={item.skuPrincipal}
-                          onChange={e => handleItemSkuChange(idx, e.target.value)} placeholder="Ex: 242" />
+                        <input className="inp pr-7 uppercase" value={item.skuPrincipal}
+                          onChange={e => {
+                            // o código vale sempre em MAIÚSCULAS e sem espaços
+                            const limpo = e.target.value.replace(/\s+/g, '').toUpperCase()
+                            setAvisoSku(limpo !== e.target.value ? idx : avisoSku === idx ? null : avisoSku)
+                            // mudou o produto: a conferência anterior não vale mais
+                            setCriticas(c => c.filter(x => x.sku !== item.skuPrincipal))
+                            handleItemSkuChange(idx, limpo)
+                          }} placeholder="Ex: 242" />
+                        {avisoSku === idx && <p className="text-[11px] text-amber-700 mt-0.5">Código ajustado: só letras MAIÚSCULAS e sem espaço.</p>}
                         {skuLoadingIdx === idx && <div className="absolute right-2 top-7"><Spinner size={14} /></div>}
                       </div>
                       <div>
@@ -1569,6 +1590,28 @@ function ComprasContent() {
             <label className="lbl">Frete total da compra R$ (dividido proporcionalmente entre os produtos acima)</label>
             <input className="inp" type="number" step="0.01" value={formCompra.frete} onChange={f('frete')} />
           </div>
+
+          {criticas.length > 0 && (
+            <div className="rounded-xl border-2 border-red-400 bg-red-50 p-3 space-y-2">
+              <p className="text-sm font-bold text-red-800">Pare e confira na nota fiscal. Nada foi salvo ainda.</p>
+              {criticas.map(c => (
+                <div key={c.sku} className="bg-white rounded-lg border border-red-200 p-2.5 text-sm">
+                  <div className="font-semibold text-gray-900">{c.produto} <span className="font-mono text-xs text-gray-400">{c.sku}</span></div>
+                  <div className="text-gray-700 mt-0.5">
+                    O valor lançado está correto? Você lançou <strong className="text-red-700">{brl(c.custoLancado)}</strong> por unidade/kg
+                    ({new Intl.NumberFormat('pt-BR').format(c.quantidade)} por {brl(c.custoTotal)}).
+                    Na última compra, em {dt(c.ultimaData)}, foi <strong>{brl(c.ultimoCusto)}</strong> ({c.ultimoFornecedor}, quantidade {new Intl.NumberFormat('pt-BR').format(c.ultimaQuantidade)}).
+                    {' '}Isso é <strong className="text-red-700">{c.vezes.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} vezes {c.subiu ? 'mais caro' : 'mais barato'}</strong>.
+                  </div>
+                  <div className="text-xs text-gray-500 mt-1">O erro mais comum é a quantidade: caixas ou pacotes no lugar de kg ou unidades. Corrija os campos acima, ou marque abaixo se a nota confirma esse valor.</div>
+                  <label className="flex items-center gap-2 mt-1.5 text-sm font-medium text-gray-800">
+                    <input type="checkbox" checked={!!conferidos[c.sku]} onChange={e => setConferidos(p => ({ ...p, [c.sku]: e.target.checked }))} />
+                    Conferi na nota fiscal: o valor está certo
+                  </label>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-1">
             <button className="btn-ghost" onClick={() => setModal(false)}>{temRascunho ? 'Fechar (mantém rascunho)' : 'Cancelar'}</button>

@@ -53,6 +53,34 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'SKU, produto, quantidade e custo total são obrigatórios em cada item' }, { status: 400 })
   }
 
+  // Trava 1: o código vale sempre em maiúsculas e sem espaços, e usa o cadastro que já existe
+  for (const it of itens) {
+    const limpo = String(it.skuPrincipal).replace(/\s+/g, '').toUpperCase()
+    const existente = await db.produto.findFirst({ where: { skuPrincipal: { equals: limpo, mode: 'insensitive' } }, select: { skuPrincipal: true } })
+    it.skuPrincipal = existente?.skuPrincipal ?? limpo
+  }
+
+  // Trava 2: custo que mudou mais de 3 vezes em relação à última compra não sobe sem a pessoa
+  // conferir a nota. Nada é gravado enquanto houver crítica sem confirmação.
+  const confirmados = new Set<string>(Array.isArray(b.confirmados) ? b.confirmados.map((s: unknown) => String(s)) : [])
+  const criticas = []
+  for (const it of itens) {
+    const qtd = parseFloat(String(it.quantidade)), total = parseFloat(String(it.custoTotal))
+    if (!(qtd > 0) || !(total > 0)) return NextResponse.json({ error: `Quantidade e custo total de "${it.nomeProduto}" precisam ser maiores que zero.` }, { status: 400 })
+    const ultima = await db.compra.findFirst({ where: { skuPrincipal: it.skuPrincipal }, orderBy: { dataCompra: 'desc' }, select: { custoUnitario: true, dataCompra: true, quantidade: true, fornecedor: true } })
+    if (!ultima || !(ultima.custoUnitario > 0)) continue
+    const custo = round2(total / qtd)
+    const vezes = custo / ultima.custoUnitario
+    if ((vezes >= 3 || vezes <= 1 / 3) && !confirmados.has(it.skuPrincipal)) {
+      criticas.push({
+        sku: it.skuPrincipal, produto: it.nomeProduto, custoLancado: custo, quantidade: qtd, custoTotal: total,
+        ultimoCusto: ultima.custoUnitario, ultimaData: ultima.dataCompra, ultimaQuantidade: ultima.quantidade, ultimoFornecedor: ultima.fornecedor,
+        subiu: vezes >= 3, vezes: vezes >= 3 ? vezes : 1 / vezes,
+      })
+    }
+  }
+  if (criticas.length) return NextResponse.json({ error: 'Confira os valores destacados antes de salvar.', criticas }, { status: 409 })
+
   const freteTotal = parseFloat(b.frete ?? 0)
   const somaCusto  = itens.reduce((s, it) => s + parseFloat(String(it.custoTotal)), 0)
 
