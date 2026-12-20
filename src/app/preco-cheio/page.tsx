@@ -72,6 +72,13 @@ function PortaPin({ onLiberar }: { onLiberar: () => void }) {
   )
 }
 
+/** Situação de uma linha, na ordem de gravidade: o alerta mais sério, depois estratégico, na meta ou sem preço. */
+const SITUACOES: [string, string][] = [
+  ['contribuicao_negativa', 'Vende abaixo do custo'], ['markup_baixo', 'Markup abaixo de 2'], ['abaixo_da_meta', 'Abaixo da meta de lucro'],
+  ['ok', 'Dentro da meta'], ['estrategico', 'Estratégico'], ['sem_preco', 'Sem preço'],
+]
+const situacaoDe = (l: { alerta: string | null; estrategico: boolean; s: unknown }) => l.alerta ?? (l.estrategico ? 'estrategico' : l.s ? 'ok' : 'sem_preco')
+
 export default function PrecoCheioPage() {
   const [aberta, setAberta] = useState(false)
   const liberar = useCallback(() => setAberta(true), [])
@@ -87,7 +94,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
   const [aba, setAba] = useState<Aba>('calculadora')
   const [canal, setCanal] = useState<CanalId>('online')
   const [busca, setBusca] = useState('')
-  const [soAlerta, setSoAlerta] = useState(false)
+  const [situacao, setSituacao] = useState('todas')
   // rascunhos de edição
   const [fixos, setFixos] = useState<{ nome: string; valor: string; dre?: number }[]>([])
   const [puxando, setPuxando] = useState(false)
@@ -172,9 +179,10 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
 
   const visiveis = useMemo(() => {
     const b = busca.trim().toLowerCase()
-    return linhas.filter(l => (!b || l.p.nome.toLowerCase().includes(b) || l.p.sku.toLowerCase().includes(b)) && (!soAlerta || l.alerta))
+    return linhas.filter(l => (!b || l.p.nome.toLowerCase().includes(b) || l.p.sku.toLowerCase().includes(b))
+      && (situacao === 'todas' || (situacao === 'com_alerta' ? !!l.alerta : situacaoDe(l) === situacao)))
       .sort((a, b2) => (b2.p.custo * b2.p.qtdMes - a.p.custo * a.p.qtdMes) || a.p.nome.localeCompare(b2.p.nome))
-  }, [linhas, busca, soAlerta])
+  }, [linhas, busca, situacao])
 
   // Traz do DRE do Farol a média dos últimos 3 meses fechados. Só preenche a lista: grava quem clicar em Salvar.
   const NOME_DRE: Record<number, [string, RegExp]> = {
@@ -208,6 +216,12 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
     } catch { setErro('Sem conexão com o servidor.') }
     finally { setPuxando(false) }
   }
+
+  const contagem = useMemo(() => {
+    const n: Record<string, number> = {}
+    for (const l of linhas) { const k = situacaoDe(l); n[k] = (n[k] ?? 0) + 1 }
+    return n
+  }, [linhas])
 
   const alternarEstrategico = (sku: string) => {
     if (!c) return
@@ -302,7 +316,13 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
             <Search size={13} className="text-tinta-fraca" />
             <input className="flex-1 text-sm outline-none bg-transparent" placeholder="Filtrar por nome ou SKU…" value={busca} onChange={e => setBusca(e.target.value)} />
           </div>
-          <label className="text-xs flex items-center gap-1.5"><input type="checkbox" checked={soAlerta} onChange={e => setSoAlerta(e.target.checked)} /> só com alerta ({nAlertas})</label>
+          <label className="text-xs flex items-center gap-1.5 text-tinta">Situação
+            <select className="inp-sm w-auto" value={situacao} onChange={e => setSituacao(e.target.value)}>
+              <option value="todas">Todas ({linhas.length})</option>
+              <option value="com_alerta">Qualquer alerta ({nAlertas})</option>
+              {SITUACOES.map(([k, rot]) => <option key={k} value={k}>{rot} ({contagem[k] ?? 0})</option>)}
+            </select>
+          </label>
         </div>
         {naoFecha && (canal === 'fisica' || canal === 'online')
           ? <Alert type="warning">{AVISO_NAO_FECHA} Variáveis do canal: {pct(c.varCanal[canal])} + fixos {pct(n.pctFixos)} + margem {pct(cfg.margem, 0)} passam de 100%.</Alert>
