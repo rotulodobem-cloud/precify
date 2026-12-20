@@ -95,7 +95,8 @@ export default function PrecoCheioPage() {
     return d.produtos.map(p => {
       const calc = precoCheio(p.custo, cu, v, pf, c.cfg.margem)
       const s = p.precoAtual ? simular(p.precoAtual, p.custo, cu, v, pf) : null
-      return { p, calc, s, estrategico: estr.has(p.sku), alerta: alertaDoPreco(s, min, estr.has(p.sku)) }
+      const mercado = c.cfg.mercado?.[p.sku] ?? null
+      return { p, calc, s, mercado, sMercado: mercado ? simular(mercado, p.custo, cu, v, pf) : null, estrategico: estr.has(p.sku), alerta: alertaDoPreco(s, min, estr.has(p.sku)) }
     })
   }, [d, c, canal])
 
@@ -196,11 +197,11 @@ export default function PrecoCheioPage() {
           <table className="w-full">
             <thead className="tbl-head"><tr>
               <th className="th w-8" title="Produto estratégico (de entrada): fica abaixo da meta de propósito e não gera alerta" /><th className="th">Produto</th>
-              <th className="th-r">Custo</th><th className="th-r">Vende/mês</th><th className="th-r">Preço atual</th><th className="th-r">Preço calculado</th>
+              <th className="th-r">Custo</th><th className="th-r">Vende/mês</th><th className="th-r">Preço atual</th><th className="th-r">Preço calculado</th><th className="th-r" title="Preço do concorrente na loja online; vale também para a loja física">Preço do mercado</th>
               <th className="th-r">Diferença</th><th className="th-r">Markup atual</th><th className="th-r">Margem de contribuição</th><th className="th">Situação</th>
             </tr></thead>
             <tbody className="divide-y divide-gray-50">
-              {visiveis.slice(0, 400).map(({ p, calc, s, estrategico, alerta }) => (
+              {visiveis.slice(0, 400).map(({ p, calc, s, mercado, sMercado, estrategico, alerta }) => (
                 <tr key={p.sku} className="tr-row">
                   <td className="td"><button onClick={() => alternarEstrategico(p.sku)} title={estrategico ? 'Produto estratégico: clique para desmarcar' : 'Marcar como produto estratégico'}>
                     <Star size={14} className={estrategico ? 'text-atencao fill-current' : 'text-gray-300 hover:text-atencao'} /></button></td>
@@ -209,6 +210,12 @@ export default function PrecoCheioPage() {
                   <td className="td-r tabular-nums text-xs">{p.qtdMes.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} {p.unidade}</td>
                   <td className="td-r tabular-nums">{brl(p.precoAtual)}</td>
                   <td className="td-r tabular-nums font-bold text-rdb-800">{calc != null ? brl(calc) : <span className="text-xs font-normal text-atencao">não fecha</span>}</td>
+                  <td className="td-r">
+                    <input key={p.sku + (mercado ?? '')} className="inp-sm w-20 text-right" inputMode="decimal" placeholder="—" defaultValue={mercado != null ? mercado.toFixed(2).replace('.', ',') : ''}
+                      onBlur={e => { const t = e.target.value.trim(); const v = t === '' ? null : num(t); if (t !== '' && (v == null || v <= 0)) { e.target.value = ''; return } if ((v ?? null) !== (mercado ?? null)) salvar({ mercado: { [p.sku]: v } }, 'Preço de mercado anotado.') }}
+                      onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+                    {sMercado && <div className={`text-[11px] tabular-nums ${sMercado.lucroPct < 0 ? 'text-perigo' : sMercado.lucroPct < c.cfg.margem ? 'text-atencao' : 'text-ok'}`} title="Margem de lucro se você vendesse pelo preço do mercado">lucro {pct(sMercado.lucroPct)}</div>}
+                  </td>
                   <td className={`td-r tabular-nums text-xs ${calc != null && p.precoAtual != null && p.precoAtual < calc ? 'text-perigo' : 'text-ok'}`}>{calc != null && p.precoAtual ? pct(p.precoAtual / calc - 1) : '—'}</td>
                   <td className="td-r tabular-nums">{dec(s?.markup)}</td>
                   <td className={`td-r tabular-nums text-xs ${s && s.mcValor < 0 ? 'text-perigo font-bold' : ''}`}>{s ? `${brl(s.mcValor)} · ${pct(s.mcPct)}` : '—'}</td>
@@ -333,6 +340,7 @@ export default function PrecoCheioPage() {
             <div className="flex items-center gap-2 flex-wrap text-sm">
               Preço que eu quero: R$ <input className="inp w-28 text-right text-lg font-bold" inputMode="decimal" value={simPreco} onChange={e => setSimPreco(e.target.value)} autoFocus />
               <span className="text-tinta-fraca">por {prodSim.unidade} · custo {brl(prodSim.custo)}</span>
+              {cfg.mercado?.[prodSim.sku] != null && <button className="btn-ghost text-xs" onClick={() => setSimPreco(cfg.mercado[prodSim.sku].toFixed(2).replace('.', ','))}>usar o preço do mercado ({brl(cfg.mercado[prodSim.sku])})</button>}
             </div>
             <div className="grid grid-cols-3 gap-3 text-center">
               <div className="rounded-lg bg-rdb-50 p-3"><div className="text-xs text-tinta-fraca">Preço atual</div><div className="text-lg font-bold tabular-nums">{brl(prodSim.precoAtual)}</div></div>
@@ -348,7 +356,7 @@ export default function PrecoCheioPage() {
               </div>
             )}
             {simRes && simRes.mcValor > 0 && simRes.lucroPct < cfg.margem && <p className="text-xs text-tinta-fraca">A margem de contribuição é positiva: nesse preço o produto ajuda a pagar a estrutura, mas fica abaixo da meta de lucro.</p>}
-            <p className="text-xs text-tinta-fraca">Antes de aplicar um preço, confira também o mercado (o preço do concorrente, que você vê na extensão) e o valor percebido da marca. O número daqui é só o lado financeiro.</p>
+            <p className="text-xs text-tinta-fraca">Antes de aplicar um preço, confira os três lados: o mercado (anote o preço do concorrente na coluna &quot;Preço do mercado&quot; da calculadora), o valor percebido da marca e o financeiro, que é o número daqui.</p>
           </>)}
         </div>
       )}

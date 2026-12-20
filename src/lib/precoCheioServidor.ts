@@ -19,6 +19,8 @@ export interface ConfigCheio {
   participacaoManual: Record<CanalId, number> | null
   /** produtos de entrada, que ficam abaixo da meta de propósito */
   estrategicos: string[]
+  /** preço do concorrente anotado por produto (loja online; vale também para a física) */
+  mercado: Record<string, number>
 }
 
 /** Gastos fixos de partida: média mensal do DRE do Farol de set a nov/2026, por grupo. A dona da loja detalha depois. */
@@ -46,6 +48,7 @@ async function padrao(): Promise<ConfigCheio> {
     },
     participacaoManual: null,
     estrategicos: [],
+    mercado: {},
   }
 }
 
@@ -88,6 +91,17 @@ function mesclar(base: ConfigCheio, o: unknown, estrito: boolean): ConfigCheio {
     const p = {} as Record<CanalId, number>
     for (const c of CANAIS_CHEIO) p[c.id] = pct(Number((j.participacaoManual as Record<string, unknown>)[c.id]) / 100) != null ? Number((j.participacaoManual as Record<string, unknown>)[c.id]) : 0
     if (CANAIS_CHEIO.some(c => p[c.id] > 0)) cfg.participacaoManual = p; else erro('Informe a participação de pelo menos um canal.')
+  }
+  // preço de mercado: chega só o produto alterado (null apaga) e junta com os já anotados
+  if (j.mercado && typeof j.mercado === 'object') {
+    const m = { ...cfg.mercado }
+    for (const [sku, v] of Object.entries(j.mercado as Record<string, unknown>).slice(0, 3000)) {
+      if (sku.length > 40) continue
+      if (v === null) { delete m[sku]; continue }
+      const n = reais(v)
+      if (n != null && n > 0) m[sku] = n; else erro('Preço de mercado inválido.')
+    }
+    cfg.mercado = m
   }
   if (Array.isArray(j.estrategicos)) cfg.estrategicos = [...new Set(j.estrategicos.filter((s): s is string => typeof s === 'string' && s.length <= 40))].slice(0, 2000)
   return cfg
