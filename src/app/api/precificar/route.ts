@@ -3,6 +3,7 @@
 // de margem. A tela "Precificar" usa uma linha; a "Análise de preços" usa todas.
 import { NextRequest, NextResponse } from 'next/server'
 import db from '@/lib/db'
+import { roleFromCookie } from '@/lib/auth'
 import { lerPrecosFarol, ErroFarol } from '@/lib/giroEstoque'
 import { lerConfigLoja } from '@/lib/configLoja'
 import { analisar, curvaAbc } from '@/lib/precificacaoLoja'
@@ -77,5 +78,11 @@ export async function GET(req: NextRequest) {
     }
   })
 
-  return NextResponse.json({ config, avisoFarol, itens: [...itens, ...itensKit] })
+  const todos = [...itens, ...itensKit]
+  // Só a dona da loja recebe o catálogo completo. O funcionário usa esta rota na calculadora de
+  // marketplaces e recebe só o que ela precisa: código, nome, se é granel e o custo.
+  if (roleFromCookie(req.cookies.get('precify_auth')?.value) !== 'admin') {
+    return NextResponse.json({ itens: todos.map(i => ({ sku: i.sku, nome: i.nome, fracionado: i.fracionado, custo: i.custo, curva: '', receitaMkt90d: 0 })) })
+  }
+  return NextResponse.json({ config, avisoFarol, itens: todos })
 }

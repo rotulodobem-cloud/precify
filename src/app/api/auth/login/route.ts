@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { cookieValueForRole, Role } from '@/lib/auth'
-import { conferirFuncionario } from '@/lib/loginFuncionario'
+import { conferirFuncionario, abrirSessaoFuncionario, VALIDADE_SESSAO_S } from '@/lib/loginFuncionario'
 
 const LIMITE_TENTATIVAS = 5
 const JANELA_MS = 10 * 60 * 1000 // 10 minutos
@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
   }
 
   tentativas.delete(ip)
-  const cookieValue = cookieValueForRole(role)
+  const cookieValue = role === 'admin' ? cookieValueForRole('admin') : await abrirSessaoFuncionario()
   if (!cookieValue) {
     return NextResponse.json({ error: 'Configuração do servidor incompleta' }, { status: 500 })
   }
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
     httpOnly: true,
     secure: true,
     sameSite: 'lax',
-    maxAge: 60 * 60 * 24 * 7, // 7 dias
+    maxAge: role === 'admin' ? 60 * 60 * 24 * 7 : VALIDADE_SESSAO_S, // admin 7 dias; funcionário 12 horas
     path: '/',
   })
   return res

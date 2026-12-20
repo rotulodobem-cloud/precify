@@ -4,7 +4,8 @@ import { cookies } from 'next/headers'
 import './globals.css'
 import Sidebar from '@/components/ui/Sidebar'
 import BuscaGlobal from '@/components/ui/BuscaGlobal'
-import { roleFromCookie } from '@/lib/auth'
+import { roleFromCookie, type Role } from '@/lib/auth'
+import { sessaoFuncionarioValida } from '@/lib/loginFuncionario'
 
 const poppins = Poppins({
   subsets: ['latin'],
@@ -25,8 +26,9 @@ export const metadata: Metadata = {
   description: 'Sistema de precificação inteligente para Mercado Livre, Shopee e outros marketplaces',
 }
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
-  const role = roleFromCookie(cookies().get('precify_auth')?.value)
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const cookie = cookies().get('precify_auth')?.value
+  const role: Role | null = roleFromCookie(cookie) ?? ((await sessaoFuncionarioValida(cookie).catch(() => false)) ? 'funcionario' : null)
 
   return (
     <html lang="pt-BR" className={`${poppins.variable} ${montserrat.variable}`}>
