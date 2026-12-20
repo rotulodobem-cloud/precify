@@ -287,13 +287,13 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
         </div>
         {naoFecha
           ? <Alert type="warning">{AVISO_NAO_FECHA} Variáveis do canal: {pct(c.varCanal[canal])} + fixos {pct(n.pctFixos)} + margem {pct(cfg.margem, 0)} passam de 100%.</Alert>
-          : <p className="text-xs text-tinta-fraca">Neste canal: variáveis {pct(c.varCanal[canal])} + fixos {pct(n.pctFixos)} + margem {pct(cfg.margem, 0)}. <strong className="text-tinta">Markup mínimo da empresa: {dec(markupMinimo(c.varCanal[canal], n.pctFixos ?? 0, cfg.margem))}</strong>. O preço atual é o cadastrado no Bling (por kg no granel).</p>}
+          : <p className="text-xs text-tinta-fraca">Neste canal: variáveis {pct(c.varCanal[canal])} + fixos {pct(n.pctFixos)} + margem {pct(cfg.margem, 0)}. <strong className="text-tinta">Markup mínimo da empresa: {dec(markupMinimo(c.varCanal[canal], n.pctFixos ?? 0, cfg.margem))}</strong>. O preço atual é o cadastrado no Bling (por kg no granel). <strong className="text-tinta">Lucro hoje</strong> é o que sobra com o preço atual depois de tudo; <strong className="text-tinta">Preço para a meta</strong> é quanto precisaria custar para o lucro chegar a {pct(cfg.margem, 0)}.</p>}
         <div className="card-tight overflow-x-auto">
           <table className="w-full">
             <thead className="tbl-head"><tr>
               <th className="th w-8" title="Produto estratégico (de entrada): fica abaixo da meta de propósito e não gera alerta" /><th className="th">Produto</th>
-              <th className="th-r">Preço atual</th><th className="th-r">Preço calculado</th><th className="th-r" title="Preço do concorrente na loja online; vale também para a loja física">Mercado</th>
-              <th className="th-r">Markup</th><th className="th-r" title="Margem de contribuição: preço menos custo e gastos variáveis">Contribuição</th><th className="th">Situação</th>
+              <th className="th-r">Preço atual</th><th className="th-r" title="Preço que paga tudo e deixa a margem de lucro desejada. É uma referência, não uma ordem: confira o mercado antes">Preço para a meta</th><th className="th-r" title="Preço do concorrente na loja online; vale também para a loja física">Mercado</th>
+              <th className="th-r" title="Margem de lucro com o preço de hoje, depois de pagar custo, variáveis e a parte dos gastos fixos">Lucro hoje</th><th className="th-r" title="O que sobra da venda para pagar os gastos fixos: preço menos custo e gastos variáveis">Contribuição</th><th className="th">Situação</th>
             </tr></thead>
             <tbody className="divide-y divide-gray-50">
               {visiveis.slice(0, 400).map(({ p, calc, s, mercado, sMercado, estrategico, alerta }) => (
@@ -304,14 +304,14 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
                     <div className="text-[11px] text-tinta-fraca"><span className="font-mono">{p.sku}</span> · custo {brl(p.custo)}/{p.unidade} · vende {p.qtdMes.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} {p.unidade}/mês</div></td>
                   <td className="td-r tabular-nums">{brl(p.precoAtual)}</td>
                   <td className="td-r tabular-nums"><div className="font-bold text-rdb-800">{calc != null ? brl(calc) : <span className="text-xs font-normal text-atencao">não fecha</span>}</div>
-                    {calc != null && p.precoAtual ? <div className={`text-[11px] ${p.precoAtual < calc ? 'text-perigo' : 'text-ok'}`} title="Seu preço atual em relação ao calculado">atual {pct(p.precoAtual / calc - 1)}</div> : null}</td>
+                    {calc != null && p.precoAtual ? <div className={`text-[11px] ${p.precoAtual < calc ? 'text-perigo' : 'text-ok'}`} title="Quanto o seu preço de hoje está abaixo ou acima do preço calculado">hoje está {pct(Math.abs(p.precoAtual / calc - 1))} {p.precoAtual < calc ? 'abaixo' : 'acima'}</div> : null}</td>
                   <td className="td-r">
                     <input key={p.sku + (mercado ?? '')} className="inp-sm w-[4.5rem] text-right" inputMode="decimal" placeholder="—" defaultValue={mercado != null ? mercado.toFixed(2).replace('.', ',') : ''}
                       onBlur={e => { const t = e.target.value.trim(); const v = t === '' ? null : num(t); if (t !== '' && (v == null || v <= 0)) { e.target.value = ''; return } if ((v ?? null) !== (mercado ?? null)) salvar({ mercado: { [p.sku]: v } }, 'Preço de mercado anotado.') }}
                       onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
                     {sMercado && <div className={`text-[11px] tabular-nums ${sMercado.lucroPct < 0 ? 'text-perigo' : sMercado.lucroPct < c.cfg.margem ? 'text-atencao' : 'text-ok'}`} title="Margem de lucro se você vendesse pelo preço do mercado">lucro {pct(sMercado.lucroPct)}</div>}
                   </td>
-                  <td className="td-r tabular-nums">{dec(s?.markup)}</td>
+                  <td className="td-r tabular-nums">{s ? <><div className={`font-bold ${s.lucroPct < 0 ? 'text-perigo' : s.lucroPct < c.cfg.margem ? 'text-atencao' : 'text-ok'}`}>{pct(s.lucroPct)}</div><div className="text-[11px] text-tinta-fraca">markup {dec(s.markup)}</div></> : '—'}</td>
                   <td className={`td-r tabular-nums text-xs ${s && s.mcValor < 0 ? 'text-perigo font-bold' : ''}`}>{s ? <>{brl(s.mcValor)}<div className="text-[11px] text-tinta-fraca">{pct(s.mcPct)}</div></> : '—'}</td>
                   <td className="td">{alerta ? <span className={`text-[11px] font-semibold rounded-full border px-2 py-0.5 whitespace-nowrap ${ROTULO_ALERTA[alerta].cls}`}>{ROTULO_ALERTA[alerta].txt}</span>
                     : estrategico ? <span className="text-[11px] text-atencao">estratégico</span> : s ? <span className="text-[11px] text-ok">dentro da meta</span> : <span className="text-[11px] text-tinta-fraca">sem preço</span>}</td>
