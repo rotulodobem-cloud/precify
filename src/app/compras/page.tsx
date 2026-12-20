@@ -34,6 +34,8 @@ interface Compra {
   variacaoPct: number | null; statusVariacao: string | null; precoVenda: number | null
   margem: number | null; statusFinanceiro: string | null; fonte: string
   numeroNF: string | null; numeroPedido: string | null
+  /** quando o lançamento foi feito no sistema (a data da nota fica em dataCompra) */
+  createdAt?: string
 }
 
 type LinhaVariacao = { sku: string; produto: string; custoAnt: number | null; custoAtual: number; variacaoPct: number | null; status: string; nCompras: number }
@@ -763,7 +765,7 @@ function ComprasContent() {
           <div className="card-tight overflow-auto">
             <table className="w-full min-w-[800px]">
               <thead className="tbl-head"><tr>
-                <th className="th">Data</th><th className="th">SKU / Produto</th><th className="th">Fornecedor</th>
+                <th className="th">Data da nota</th><th className="th">Lançado em</th><th className="th">SKU / Produto</th><th className="th">Fornecedor</th>
                 <th className="th-r">Qtd</th><th className="th-r">Custo unit.</th><th className="th-r">Anterior</th>
                 <th className="th text-center">Variação</th><th className="th-r">P. Venda</th>
                 <th className="th-r">Margem</th><th className="th text-center">Status</th><th className="th w-8"></th>
@@ -774,6 +776,7 @@ function ComprasContent() {
                 {compras.map(c => (
                   <tr key={c.id} className={`tr-row ${c.statusVariacao === 'AUMENTOU > 5%' ? 'bg-red-50/40' : ''}`}>
                     <td className="td text-xs text-gray-500">{dt(c.dataCompra)}</td>
+                    <td className="td text-xs text-gray-500 whitespace-nowrap" title="Dia e hora em que a compra foi lançada no sistema">{c.createdAt ? new Date(c.createdAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
                     <td className="td">
                       <div className="font-mono text-xs font-bold text-rdb-700">{c.skuPrincipal}</div>
                       <div className="text-xs text-gray-700">{c.nomeProduto}</div>
@@ -1493,8 +1496,9 @@ function ComprasContent() {
 
           <div className="grid grid-cols-4 gap-3">
             <div>
-              <label className="lbl">Data *</label>
+              <label className="lbl">Data da nota *</label>
               <input className="inp" type="date" value={formCompra.dataCompra} onChange={f('dataCompra')} />
+              <p className="text-[11px] text-gray-500 mt-0.5">Use a data da nota fiscal, mesmo que seja de dias atrás. O dia de hoje fica registrado sozinho como dia do lançamento.</p>
             </div>
             <div>
               <label className="lbl">Fornecedor *</label>
