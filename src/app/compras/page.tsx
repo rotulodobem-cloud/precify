@@ -50,7 +50,10 @@ function filtrarVariacoes(d: DashCompras | null, busca: string): LinhaVariacao[]
   })
 }
 
+interface SaltoCusto { id: string; data: string; sku: string; produto: string; fornecedor: string; custoAnterior: number; custoAtual: number; quantidade: number; custoTotal: number; subiu: boolean; vezes: number }
+
 interface DashCompras {
+  saltosCusto?: SaltoCusto[]
   totalGasto: number; totalCompras: number; fornecedoresAtivos: number; mediaMargemComPreco: number
   porFornecedor: { fornecedor: string; total: number; qtdCompras: number; qtdItens: number }[]
   ranking20: LinhaVariacao[]
@@ -651,6 +654,37 @@ function ComprasContent() {
       </div>
 
       {/* ── O QUE COMPRAR ── */}
+      {(dash?.saltosCusto?.length ?? 0) > 0 && (
+        <details className="rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3">
+          <summary className="cursor-pointer text-sm font-semibold text-red-800">
+            Atenção: {dash!.saltosCusto!.length} {dash!.saltosCusto!.length === 1 ? 'compra teve' : 'compras tiveram'} o custo mudando mais de 3 vezes de uma compra para a outra. Quase sempre é lançamento errado (caixa no lugar de kg, unidade trocada). Clique para ver.
+          </summary>
+          <div className="overflow-x-auto mt-3">
+            <table className="w-full text-sm bg-white rounded-lg">
+              <thead className="tbl-head"><tr>
+                <th className="th">Data</th><th className="th">Produto</th><th className="th">Fornecedor</th>
+                <th className="th-r">Custo antes</th><th className="th-r">Custo lançado</th><th className="th-r">Mudou</th><th className="th-r">Qtd</th><th className="th-r">Total</th>
+              </tr></thead>
+              <tbody className="divide-y divide-gray-50">
+                {dash!.saltosCusto!.map(s => (
+                  <tr key={s.id}>
+                    <td className="td text-xs">{dt(s.data)}</td>
+                    <td className="td"><div className="text-xs font-medium">{s.produto}</div><div className="font-mono text-[11px] text-gray-400">{s.sku}</div></td>
+                    <td className="td text-xs">{s.fornecedor}</td>
+                    <td className="td-r text-xs">{num(s.custoAnterior)}</td>
+                    <td className="td-r font-semibold">{num(s.custoAtual)}</td>
+                    <td className={`td-r font-bold ${s.subiu ? 'text-red-600' : 'text-amber-600'}`}>{s.subiu ? 'subiu' : 'caiu'} {s.vezes.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}×</td>
+                    <td className="td-r text-xs">{new Intl.NumberFormat('pt-BR').format(s.quantidade)}</td>
+                    <td className="td-r text-xs">{brl(s.custoTotal)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-xs text-red-800 mt-2">Para corrigir, abra a compra na aba Lançamentos e ajuste a quantidade (em kg ou unidades) ou o valor. O custo do produto é refeito na hora.</p>
+          </div>
+        </details>
+      )}
+
       {aba === 'sugestao' && (
         <SugestaoCompras onAdicionar={novos => {
           setPedido(p => {

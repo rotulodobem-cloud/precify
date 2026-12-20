@@ -1,0 +1,357 @@
+'use client'
+// Calculadora completa: o preço paga custo, gastos variáveis do canal, a parte
+// dos gastos fixos da empresa e ainda deixa a margem de lucro desejada.
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { RefreshCw, Plus, Trash2, Search, Star } from 'lucide-react'
+import { Spinner, Alert } from '@/components/ui'
+import {
+  CANAIS_CHEIO, CAMPOS_VARIAVEIS, negocio, precoCheio, markupMinimo, simular, alertaDoPreco, miniDre, variavelMedio, variavelDoCanal,
+  type CanalId, type VariaveisCanal,
+} from '@/lib/precoCheio'
+import type { ConfigCheio, ProdutoCheio, GastoFixo } from '@/lib/precoCheioServidor'
+
+interface Dados { config: ConfigCheio; simples: number; produtos: ProdutoCheio[]; participacaoFarol: Record<CanalId, number> | null; semCusto: number }
+type Aba = 'calculadora' | 'fixos' | 'variaveis' | 'simulacao'
+const ABAS: { id: Aba; nome: string }[] = [
+  { id: 'calculadora', nome: 'Calculadora' }, { id: 'fixos', nome: 'Gastos fixos' },
+  { id: 'variaveis', nome: 'Gastos variáveis por canal' }, { id: 'simulacao', nome: 'Simulação' },
+]
+const brl = (v: number | null | undefined) => (v == null ? '—' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))
+const pct = (v: number | null | undefined, casas = 1) => (v == null ? '—' : (v * 100).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas }) + '%')
+const dec = (v: number | null | undefined) => (v == null ? '—' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+const num = (t: string) => { const n = parseFloat(t.replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : null }
+const AVISO_NAO_FECHA = 'Neste canal a conta cheia não fecha. Avalie pela margem de contribuição e use a aba de simulação.'
+const ROTULO_ALERTA = {
+  contribuicao_negativa: { txt: 'vende abaixo do custo', cls: 'bg-perigo/10 text-perigo border-perigo/30' },
+  markup_baixo: { txt: 'markup abaixo de 2: revisar', cls: 'bg-perigo/10 text-perigo border-perigo/30' },
+  abaixo_da_meta: { txt: 'abaixo da meta de lucro', cls: 'bg-atencao/10 text-atencao border-atencao/40' },
+} as const
+
+export default function PrecoCheioPage() {
+  const [d, setD] = useState<Dados | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState('')
+  const [aba, setAba] = useState<Aba>('calculadora')
+  const [canal, setCanal] = useState<CanalId>('online')
+  const [busca, setBusca] = useState('')
+  const [soAlerta, setSoAlerta] = useState(false)
+  // rascunhos de edição
+  const [fixos, setFixos] = useState<{ nome: string; valor: string }[]>([])
+  const [vars, setVars] = useState<Record<string, string>>({})
+  const [margemTxt, setMargemTxt] = useState('20')
+  // simulação
+  const [simSku, setSimSku] = useState('')
+  const [simPreco, setSimPreco] = useState('')
+  const [simBusca, setSimBusca] = useState('')
+
+  const aplicar = (dados: Dados) => {
+    setD(dados)
+    setFixos(dados.config.fixos.map(f => ({ nome: f.nome, valor: f.valor.toFixed(2).replace('.', ',') })))
+    setMargemTxt(String(+(dados.config.margem * 100).toFixed(2)).replace('.', ','))
+    setVars(Object.fromEntries(CANAIS_CHEIO.flatMap(c => CAMPOS_VARIAVEIS.map(f => {
+      const v = dados.config.canais[c.id][f.chave]
+      return [`${c.id}.${f.chave}`, String(f.tipo === 'pct' ? +(v * 100).toFixed(4) : v).replace('.', ',')]
+    }))))
+  }
+  const carregar = useCallback(async () => {
+    setLoading(true); setErro('')
+    try {
+      const r = await fetch('/api/preco-cheio')
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(j.error)
+      aplicar(j)
+    } catch (e) { setErro((e as Error).message || 'Não foi possível carregar a calculadora.') }
+    finally { setLoading(false) }
+  }, [])
+  useEffect(() => { carregar() }, [carregar])
+
+  const salvar = async (corpo: Record<string, unknown>, msg: string) => {
+    setErro(''); setOk('')
+    const r = await fetch('/api/preco-cheio', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) { setErro(j.error ?? 'Não foi possível salvar.'); return }
+    if (d) aplicar({ ...d, config: j.config })
+    setOk(msg); setTimeout(() => setOk(''), 5000)
+  }
+
+  // ── contas ──
+  const c = useMemo(() => {
+    if (!d) return null
+    const cfg = d.config
+    const varCanal = Object.fromEntries(CANAIS_CHEIO.map(x => [x.id, variavelDoCanal(cfg.canais[x.id], d.simples)])) as Record<CanalId, number>
+    const part = cfg.participacaoManual ?? d.participacaoFarol ?? { fisica: 50, online: 15, ml: 20, shopee: 14, tiktok: 1 }
+    const vMedio = variavelMedio(varCanal, part)
+    const totalFixos = cfg.fixos.reduce((s, f) => s + f.valor, 0)
+    const n = negocio(d.produtos, totalFixos, vMedio, cfg.margem)
+    return { cfg, varCanal, part, vMedio, totalFixos, n, dre: miniDre(n) }
+  }, [d])
+
+  const linhas = useMemo(() => {
+    if (!d || !c || c.n.pctFixos == null) return []
+    const v = c.varCanal[canal], cu = c.cfg.canais[canal].custoUn, pf = c.n.pctFixos
+    const min = markupMinimo(v, pf, c.cfg.margem)
+    const estr = new Set(c.cfg.estrategicos)
+    return d.produtos.map(p => {
+      const calc = precoCheio(p.custo, cu, v, pf, c.cfg.margem)
+      const s = p.precoAtual ? simular(p.precoAtual, p.custo, cu, v, pf) : null
+      return { p, calc, s, estrategico: estr.has(p.sku), alerta: alertaDoPreco(s, min, estr.has(p.sku)) }
+    })
+  }, [d, c, canal])
+
+  const visiveis = useMemo(() => {
+    const b = busca.trim().toLowerCase()
+    return linhas.filter(l => (!b || l.p.nome.toLowerCase().includes(b) || l.p.sku.toLowerCase().includes(b)) && (!soAlerta || l.alerta))
+      .sort((a, b2) => b2.p.custo * b2.p.qtdMes - a.p.custo * a.p.qtdMes)
+  }, [linhas, busca, soAlerta])
+
+  const alternarEstrategico = (sku: string) => {
+    if (!c) return
+    const atual = new Set(c.cfg.estrategicos)
+    if (atual.has(sku)) atual.delete(sku); else atual.add(sku)
+    salvar({ estrategicos: [...atual] }, 'Produto estratégico atualizado.')
+  }
+
+  if (loading && !d) return <div className="flex items-center gap-2 text-sm text-tinta-fraca"><Spinner size={14} /> Montando a calculadora…</div>
+  if (!d || !c) return <Alert type="error">{erro || 'Não foi possível carregar.'}</Alert>
+  const { n, cfg } = c
+  const naoFecha = n.pctFixos != null && markupMinimo(c.varCanal[canal], n.pctFixos, cfg.margem) == null
+  const nAlertas = linhas.filter(l => l.alerta).length
+  const prodSim = d.produtos.find(p => p.sku === simSku) ?? null
+  const simRes = prodSim && n.pctFixos != null && num(simPreco) ? simular(num(simPreco)!, prodSim.custo, cfg.canais[canal].custoUn, c.varCanal[canal], n.pctFixos) : null
+  const simCalc = prodSim && n.pctFixos != null ? precoCheio(prodSim.custo, cfg.canais[canal].custoUn, c.varCanal[canal], n.pctFixos, cfg.margem) : null
+
+  const seletorCanal = (
+    <div className="flex gap-1 flex-wrap">
+      {CANAIS_CHEIO.map(x => (
+        <button key={x.id} onClick={() => setCanal(x.id)}
+          className={`text-xs px-3 py-1.5 rounded-lg border ${canal === x.id ? 'bg-rdb-700 text-white border-rdb-700' : 'bg-white text-tinta border-rdb-200 hover:bg-rdb-50'}`}>{x.nome}</button>
+      ))}
+    </div>
+  )
+
+  return (
+    <div className="space-y-4 max-w-6xl">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="page-title">Calculadora completa (com gastos fixos)</h1>
+          <p className="text-sm text-tinta-fraca mt-0.5">O preço paga o custo, os gastos variáveis do canal, a parte dos gastos fixos da empresa e ainda deixa a margem de lucro desejada. É a conta do negócio inteiro.</p>
+        </div>
+        <button onClick={carregar} className="btn-ghost text-xs" disabled={loading}>{loading ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar</button>
+      </div>
+
+      {erro && <Alert type="error">{erro}</Alert>}
+      {ok && <Alert type="success">{ok}</Alert>}
+      {n.faturamentoNecessario == null && <Alert type="error">Os gastos variáveis médios ({pct(c.vMedio)}) mais a margem desejada ({pct(cfg.margem, 0)}) passam de 100%: não existe faturamento que feche a conta. Revise os percentuais.</Alert>}
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="card p-4 border-2 border-rdb-300 bg-rdb-50">
+          <div className="text-xs text-tinta-fraca">Markup global</div>
+          <div className="text-3xl font-bold font-titulo text-rdb-800 tabular-nums">{dec(n.markupGlobal)}</div>
+          <div className="text-[11px] text-tinta-fraca mt-0.5">Preço rápido de um produto novo: custo × {dec(n.markupGlobal)}</div>
+        </div>
+        <div className="card p-4">
+          <div className="text-xs text-tinta-fraca">Gastos fixos por mês</div>
+          <div className="text-2xl font-bold font-titulo tabular-nums">{brl(c.totalFixos)}</div>
+          <div className="text-[11px] text-tinta-fraca mt-0.5">{pct(n.pctFixos)} do faturamento necessário</div>
+        </div>
+        <div className="card p-4">
+          <div className="text-xs text-tinta-fraca">Faturamento necessário por mês</div>
+          <div className="text-2xl font-bold font-titulo tabular-nums">{brl(n.faturamentoNecessario)}</div>
+          <div className="text-[11px] text-tinta-fraca mt-0.5">para pagar tudo e sobrar {pct(cfg.margem, 0)}</div>
+        </div>
+        <div className="card p-4">
+          <div className="text-xs text-tinta-fraca">Margem de lucro desejada</div>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            <input className="inp w-20 text-right text-lg font-bold" inputMode="decimal" value={margemTxt} onChange={e => setMargemTxt(e.target.value)}
+              onBlur={() => { const m = num(margemTxt); if (m != null && Math.abs(m / 100 - cfg.margem) > 1e-9) salvar({ margem: m / 100 }, 'Margem desejada salva. Todos os preços foram recalculados.') }}
+              onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+            <span className="text-lg font-bold">%</span>
+          </div>
+          <div className="text-[11px] text-tinta-fraca mt-0.5">Variáveis médios do negócio: {pct(c.vMedio)}</div>
+        </div>
+      </div>
+
+      <div className="card p-2 flex gap-1 flex-wrap">
+        {ABAS.map(a => (
+          <button key={a.id} onClick={() => setAba(a.id)}
+            className={`text-sm px-3 py-1.5 rounded-lg ${aba === a.id ? 'bg-limao text-rdb-800 font-semibold' : 'text-tinta hover:bg-rdb-50'}`}>{a.nome}</button>
+        ))}
+      </div>
+
+      {/* ── CALCULADORA ── */}
+      {aba === 'calculadora' && (<>
+        <div className="card p-3 flex items-center gap-2 flex-wrap">
+          {seletorCanal}
+          <div className="flex items-center gap-1.5 flex-1 min-w-48 bg-rdb-50 border border-rdb-100 rounded-lg px-2.5 py-1.5">
+            <Search size={13} className="text-tinta-fraca" />
+            <input className="flex-1 text-sm outline-none bg-transparent" placeholder="Filtrar por nome ou SKU…" value={busca} onChange={e => setBusca(e.target.value)} />
+          </div>
+          <label className="text-xs flex items-center gap-1.5"><input type="checkbox" checked={soAlerta} onChange={e => setSoAlerta(e.target.checked)} /> só com alerta ({nAlertas})</label>
+        </div>
+        {naoFecha
+          ? <Alert type="warning">{AVISO_NAO_FECHA} Variáveis do canal: {pct(c.varCanal[canal])} + fixos {pct(n.pctFixos)} + margem {pct(cfg.margem, 0)} passam de 100%.</Alert>
+          : <p className="text-xs text-tinta-fraca">Neste canal: variáveis {pct(c.varCanal[canal])} + fixos {pct(n.pctFixos)} + margem {pct(cfg.margem, 0)}. <strong className="text-tinta">Markup mínimo da empresa: {dec(markupMinimo(c.varCanal[canal], n.pctFixos ?? 0, cfg.margem))}</strong>. O preço atual é o cadastrado no Bling (por kg no granel).</p>}
+        <div className="card-tight overflow-x-auto">
+          <table className="w-full">
+            <thead className="tbl-head"><tr>
+              <th className="th w-8" title="Produto estratégico (de entrada): fica abaixo da meta de propósito e não gera alerta" /><th className="th">Produto</th>
+              <th className="th-r">Custo</th><th className="th-r">Vende/mês</th><th className="th-r">Preço atual</th><th className="th-r">Preço calculado</th>
+              <th className="th-r">Diferença</th><th className="th-r">Markup atual</th><th className="th-r">Margem de contribuição</th><th className="th">Situação</th>
+            </tr></thead>
+            <tbody className="divide-y divide-gray-50">
+              {visiveis.slice(0, 400).map(({ p, calc, s, estrategico, alerta }) => (
+                <tr key={p.sku} className="tr-row">
+                  <td className="td"><button onClick={() => alternarEstrategico(p.sku)} title={estrategico ? 'Produto estratégico: clique para desmarcar' : 'Marcar como produto estratégico'}>
+                    <Star size={14} className={estrategico ? 'text-atencao fill-current' : 'text-gray-300 hover:text-atencao'} /></button></td>
+                  <td className="td"><div className="text-sm font-medium text-tinta">{p.nome}</div><div className="text-[11px] text-tinta-fraca font-mono">{p.sku}</div></td>
+                  <td className="td-r tabular-nums text-xs">{brl(p.custo)}<span className="text-tinta-fraca">/{p.unidade}</span></td>
+                  <td className="td-r tabular-nums text-xs">{p.qtdMes.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} {p.unidade}</td>
+                  <td className="td-r tabular-nums">{brl(p.precoAtual)}</td>
+                  <td className="td-r tabular-nums font-bold text-rdb-800">{calc != null ? brl(calc) : <span className="text-xs font-normal text-atencao">não fecha</span>}</td>
+                  <td className={`td-r tabular-nums text-xs ${calc != null && p.precoAtual != null && p.precoAtual < calc ? 'text-perigo' : 'text-ok'}`}>{calc != null && p.precoAtual ? pct(p.precoAtual / calc - 1) : '—'}</td>
+                  <td className="td-r tabular-nums">{dec(s?.markup)}</td>
+                  <td className={`td-r tabular-nums text-xs ${s && s.mcValor < 0 ? 'text-perigo font-bold' : ''}`}>{s ? `${brl(s.mcValor)} · ${pct(s.mcPct)}` : '—'}</td>
+                  <td className="td">{alerta ? <span className={`text-[11px] font-semibold rounded-full border px-2 py-0.5 whitespace-nowrap ${ROTULO_ALERTA[alerta].cls}`}>{ROTULO_ALERTA[alerta].txt}</span>
+                    : estrategico ? <span className="text-[11px] text-atencao">estratégico</span> : s ? <span className="text-[11px] text-ok">dentro da meta</span> : <span className="text-[11px] text-tinta-fraca">sem preço</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-tinta-fraca">
+          {d.produtos.length} produtos com venda nos últimos 90 dias e custo cadastrado{d.semCusto > 0 ? ` (${d.semCusto} com venda ficaram de fora por falta de custo)` : ''}. Os kits não aparecem: a venda deles já conta nos componentes.
+          Produto com margem de contribuição positiva ajuda a pagar a estrutura, mesmo abaixo da meta: não corte só por isso.
+        </p>
+
+        {c.dre && (
+          <div className="card p-4 max-w-xl">
+            <h2 className="section-title mb-2">Prova: o mês com todos os produtos no preço calculado</h2>
+            <table className="w-full text-sm">
+              <tbody>
+                {[
+                  ['Faturamento', c.dre.faturamento, null, false],
+                  ['(−) Custo dos produtos (CMV)', -c.dre.cmv, c.dre.cmv / c.dre.faturamento, false],
+                  ['(−) Gastos variáveis', -c.dre.variaveis, c.vMedio, false],
+                  ['= Margem de contribuição', c.dre.contribuicao, c.dre.contribuicaoPct, true],
+                  ['(−) Gastos fixos', -c.dre.fixos, c.dre.fixos / c.dre.faturamento, false],
+                  ['= Lucro', c.dre.lucro, c.dre.lucroPct, true],
+                ].map(([rot, val, p, forte]) => (
+                  <tr key={String(rot)} className={forte ? 'border-t border-rdb-200 font-bold' : ''}>
+                    <td className="py-1">{rot}</td><td className="py-1 text-right tabular-nums">{brl(val as number)}</td>
+                    <td className="py-1 text-right tabular-nums text-tinta-fraca w-20">{p != null ? pct(p as number) : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-xs text-tinta-fraca mt-2">O lucro tem que bater com a margem desejada ({pct(cfg.margem, 0)}). A conta usa o gasto variável médio do negócio.</p>
+          </div>
+        )}
+      </>)}
+
+      {/* ── GASTOS FIXOS ── */}
+      {aba === 'fixos' && (
+        <div className="card p-4 space-y-3 max-w-3xl">
+          <p className="text-sm text-tinta-fraca">Valor por mês de cada gasto fixo (use a média dos últimos 3 meses do DRE). Entram pró-labore, salários e encargos, provisões de 13º e férias, aluguel, contador, sistemas, internet, energia, água e publicidade. Investimentos (computador, móveis, veículo) não entram.</p>
+          {fixos.map((f, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <input className="inp flex-1" value={f.nome} placeholder="Nome do gasto" onChange={e => setFixos(l => l.map((x, k) => (k === i ? { ...x, nome: e.target.value } : x)))} />
+              <span className="text-sm text-tinta-fraca">R$</span>
+              <input className="inp w-32 text-right" inputMode="decimal" value={f.valor} onChange={e => setFixos(l => l.map((x, k) => (k === i ? { ...x, valor: e.target.value } : x)))} />
+              <button onClick={() => setFixos(l => l.filter((_, k) => k !== i))} className="text-tinta-fraca hover:text-perigo" title="Remover"><Trash2 size={15} /></button>
+            </div>
+          ))}
+          <div className="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-rdb-100">
+            <button className="btn-ghost text-xs" onClick={() => setFixos(l => [...l, { nome: '', valor: '0,00' }])}><Plus size={13} /> Adicionar gasto</button>
+            <div className="text-sm">Total: <strong className="text-lg">{brl(fixos.reduce((s, f) => s + (num(f.valor) ?? 0), 0))}</strong> por mês</div>
+            <button className="btn-primary" onClick={() => {
+              const lista: GastoFixo[] = []
+              for (const f of fixos) { if (!f.nome.trim()) continue; const v = num(f.valor); if (v == null || v < 0) { setErro(`Valor inválido em "${f.nome}".`); return } lista.push({ nome: f.nome.trim(), valor: v }) }
+              salvar({ fixos: lista }, 'Gastos fixos salvos. Todos os preços foram recalculados.')
+            }}>Salvar gastos fixos</button>
+          </div>
+          <p className="text-xs text-tinta-fraca">Os primeiros valores vieram do DRE do Farol (média de setembro a novembro de 2026), agrupados. Troque pelos seus itens detalhados quando quiser.</p>
+        </div>
+      )}
+
+      {/* ── VARIÁVEIS POR CANAL ── */}
+      {aba === 'variaveis' && (
+        <div className="card p-4 space-y-3">
+          <p className="text-sm text-tinta-fraca">Só percentuais do preço, nunca valores do mês. O Simples é um só para a empresa ({pct(d.simples)}) e muda em Configurações.</p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="tbl-head"><tr><th className="th">Item</th>{CANAIS_CHEIO.map(x => <th key={x.id} className="th-r">{x.nome}</th>)}</tr></thead>
+              <tbody className="divide-y divide-gray-50">
+                <tr><td className="td">Simples (alíquota efetiva)</td>{CANAIS_CHEIO.map(x => <td key={x.id} className="td-r text-tinta-fraca">{pct(d.simples)}</td>)}</tr>
+                {CAMPOS_VARIAVEIS.map(f => (
+                  <tr key={f.chave}>
+                    <td className="td">{f.rotulo}{f.tipo === 'pct' ? ' (%)' : ''}</td>
+                    {CANAIS_CHEIO.map(x => (
+                      <td key={x.id} className="td-r"><input className="inp-sm w-20 text-right" inputMode="decimal" value={vars[`${x.id}.${f.chave}`] ?? ''}
+                        onChange={e => setVars(v => ({ ...v, [`${x.id}.${f.chave}`]: e.target.value }))} /></td>
+                    ))}
+                  </tr>
+                ))}
+                <tr className="font-bold border-t border-rdb-200"><td className="td">Total de variáveis (%)</td>{CANAIS_CHEIO.map(x => <td key={x.id} className="td-r">{pct(c.varCanal[x.id])}</td>)}</tr>
+                <tr><td className="td">Participação no faturamento (90 dias)</td>{CANAIS_CHEIO.map(x => <td key={x.id} className="td-r text-tinta-fraca">{pct((c.part[x.id] || 0) / 100)}</td>)}</tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="flex justify-end">
+            <button className="btn-primary" onClick={() => {
+              const canais = {} as Record<CanalId, VariaveisCanal>
+              for (const x of CANAIS_CHEIO) {
+                const o = {} as VariaveisCanal
+                for (const f of CAMPOS_VARIAVEIS) { const v = num(vars[`${x.id}.${f.chave}`] ?? ''); if (v == null || v < 0) { setErro(`Valor inválido em ${x.nome}: ${f.rotulo}.`); return } o[f.chave] = f.tipo === 'pct' ? v / 100 : v }
+                canais[x.id] = o
+              }
+              salvar({ canais }, 'Gastos variáveis salvos. Todos os preços foram recalculados.')
+            }}>Salvar variáveis</button>
+          </div>
+          <p className="text-xs text-tinta-fraca">A perda no fracionamento entra só aqui, como percentual, para não contar duas vezes. O custo variável por unidade (tarifa fixa do canal, embalagem do pedido) soma ao custo do produto na fórmula.</p>
+        </div>
+      )}
+
+      {/* ── SIMULAÇÃO ── */}
+      {aba === 'simulacao' && (
+        <div className="card p-4 space-y-3 max-w-3xl">
+          <p className="text-sm text-tinta-fraca">Modo inverso: escolha o produto, o canal e o preço que você quer (ou que o mercado aceita) e veja a margem que fica.</p>
+          {seletorCanal}
+          <div className="relative">
+            <input className="inp w-full" placeholder="Digite o nome ou o SKU do produto…" value={prodSim ? `${prodSim.nome} (${prodSim.sku})` : simBusca}
+              onChange={e => { setSimSku(''); setSimBusca(e.target.value) }} />
+            {!prodSim && simBusca.trim().length >= 2 && (
+              <div className="absolute z-10 left-0 right-0 bg-white border border-rdb-200 rounded-lg shadow mt-1 max-h-60 overflow-auto">
+                {d.produtos.filter(p => p.nome.toLowerCase().includes(simBusca.toLowerCase()) || p.sku.toLowerCase().includes(simBusca.toLowerCase())).slice(0, 12).map(p => (
+                  <button key={p.sku} className="block w-full text-left text-sm px-3 py-1.5 hover:bg-rdb-50"
+                    onClick={() => { setSimSku(p.sku); setSimPreco(p.precoAtual ? p.precoAtual.toFixed(2).replace('.', ',') : '') }}>{p.nome} <span className="text-tinta-fraca font-mono text-xs">{p.sku}</span></button>
+                ))}
+              </div>
+            )}
+          </div>
+          {prodSim && (<>
+            <div className="flex items-center gap-2 flex-wrap text-sm">
+              Preço que eu quero: R$ <input className="inp w-28 text-right text-lg font-bold" inputMode="decimal" value={simPreco} onChange={e => setSimPreco(e.target.value)} autoFocus />
+              <span className="text-tinta-fraca">por {prodSim.unidade} · custo {brl(prodSim.custo)}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="rounded-lg bg-rdb-50 p-3"><div className="text-xs text-tinta-fraca">Preço atual</div><div className="text-lg font-bold tabular-nums">{brl(prodSim.precoAtual)}</div></div>
+              <div className="rounded-lg bg-rdb-50 p-3"><div className="text-xs text-tinta-fraca">Preço calculado</div><div className="text-lg font-bold tabular-nums text-rdb-800">{simCalc != null ? brl(simCalc) : 'não fecha'}</div></div>
+              <div className="rounded-lg bg-rdb-50 p-3"><div className="text-xs text-tinta-fraca">Seu preço x calculado</div><div className="text-lg font-bold tabular-nums">{simCalc != null && num(simPreco) ? pct(num(simPreco)! / simCalc - 1) : '—'}</div></div>
+            </div>
+            {simCalc == null && <Alert type="warning">{AVISO_NAO_FECHA}</Alert>}
+            {simRes && (
+              <div className="grid grid-cols-3 gap-3 text-center">
+                <div className={`rounded-lg border-2 p-3 ${simRes.mcValor < 0 ? 'border-perigo/40 bg-perigo/5' : 'border-ok/40 bg-ok/5'}`}><div className="text-xs text-tinta-fraca">Margem de contribuição</div><div className="text-xl font-bold tabular-nums">{brl(simRes.mcValor)}</div><div className="text-sm tabular-nums">{pct(simRes.mcPct)}</div></div>
+                <div className={`rounded-lg border-2 p-3 ${simRes.lucroPct < 0 ? 'border-perigo/40 bg-perigo/5' : simRes.lucroPct < cfg.margem ? 'border-atencao/40 bg-atencao/5' : 'border-ok/40 bg-ok/5'}`}><div className="text-xs text-tinta-fraca">Margem de lucro (depois dos fixos)</div><div className="text-xl font-bold tabular-nums">{pct(simRes.lucroPct)}</div><div className="text-xs text-tinta-fraca">meta {pct(cfg.margem, 0)}</div></div>
+                <div className="rounded-lg border-2 border-rdb-100 p-3"><div className="text-xs text-tinta-fraca">Markup</div><div className="text-xl font-bold tabular-nums">{dec(simRes.markup)}</div><div className="text-xs text-tinta-fraca">mínimo {dec(markupMinimo(c.varCanal[canal], n.pctFixos ?? 0, cfg.margem))}</div></div>
+              </div>
+            )}
+            {simRes && simRes.mcValor > 0 && simRes.lucroPct < cfg.margem && <p className="text-xs text-tinta-fraca">A margem de contribuição é positiva: nesse preço o produto ajuda a pagar a estrutura, mas fica abaixo da meta de lucro.</p>}
+            <p className="text-xs text-tinta-fraca">Antes de aplicar um preço, confira também o mercado (o preço do concorrente, que você vê na extensão) e o valor percebido da marca. O número daqui é só o lado financeiro.</p>
+          </>)}
+        </div>
+      )}
+    </div>
+  )
+}

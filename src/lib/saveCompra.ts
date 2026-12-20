@@ -36,6 +36,9 @@ export async function saveCompra(data: {
   precoVenda?: number | null; impostoPct?: number; fonte?: string
   numeroNF?: string; numeroPedido?: string
 }) {
+  // código digitado em minúscula não pode criar um produto duplicado: vale o que já está cadastrado
+  const existente = await db.produto.findFirst({ where: { skuPrincipal: { equals: data.skuPrincipal.trim(), mode: 'insensitive' } }, select: { skuPrincipal: true } })
+  data = { ...data, skuPrincipal: existente?.skuPrincipal ?? data.skuPrincipal.trim() }
   const frete     = data.frete ?? 0
   const outros    = data.outrosCustos ?? 0
   const imposto   = data.impostoPct ?? 0.0829

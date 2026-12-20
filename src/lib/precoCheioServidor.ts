@@ -1,0 +1,155 @@
+// Precificação cheia no servidor: guarda os gastos fixos, os variáveis por canal e
+// a margem desejada (JSON na tabela Configuracao, chave "preco_cheio") e junta os
+// dados do negócio: custo e quantidade vendida de cada produto, participação de
+// cada canal no faturamento e preço atual.
+import db from '@/lib/db'
+import { lerConfigLoja } from '@/lib/configLoja'
+import { lerConfigMkt } from '@/lib/configMkt'
+import { montarSugestoes, lerPrecosFarol, lerRentabilidade } from '@/lib/giroEstoque'
+import { CANAIS_CHEIO, type CanalId, type VariaveisCanal } from '@/lib/precoCheio'
+
+const CHAVE = 'preco_cheio'
+
+export interface GastoFixo { nome: string; valor: number }
+export interface ConfigCheio {
+  margem: number
+  fixos: GastoFixo[]
+  canais: Record<CanalId, VariaveisCanal>
+  /** participação de cada canal no faturamento, digitada à mão; null = usar a dos últimos 90 dias */
+  participacaoManual: Record<CanalId, number> | null
+  /** produtos de entrada, que ficam abaixo da meta de propósito */
+  estrategicos: string[]
+}
+
+/** Gastos fixos de partida: média mensal do DRE do Farol de set a nov/2026, por grupo. A dona da loja detalha depois. */
+const FIXOS_INICIAIS: GastoFixo[] = [
+  { nome: 'Fixos das lojas e canais (pessoal, aluguel, sistemas) — média DRE set-nov/26', valor: 43071.67 },
+  { nome: 'Fixos compartilhados (contador, financeiro, administrativo) — média DRE set-nov/26', valor: 9000.14 },
+  { nome: 'Publicidade (Google, Meta e ads dos marketplaces) — média DRE set-nov/26', valor: 11696.46 },
+  { nome: 'Despesas ainda sem classificação no DRE — média set-nov/26', valor: 2677.79 },
+  { nome: 'Provisão de 13º (1/12 por mês)', valor: 0 },
+  { nome: 'Provisão de férias (1/12 por mês)', valor: 0 },
+]
+
+async function padrao(): Promise<ConfigCheio> {
+  const [loja, mkt] = await Promise.all([lerConfigLoja(), lerConfigMkt()])
+  const perda = loja.perda
+  return {
+    margem: 0.20,
+    fixos: FIXOS_INICIAIS,
+    canais: {
+      fisica: { pagamento: loja.taxaVariavel, comissao: 0, frete: 0, perda, vendedor: 0, custoUn: 0 },
+      online: { pagamento: loja.taxaVariavel, comissao: 0, frete: 0, perda, vendedor: 0, custoUn: 0 },
+      ml: { pagamento: 0, comissao: mkt.ml.comissao, frete: 0, perda, vendedor: 0, custoUn: mkt.ml.embalagem + mkt.ml.coleta + mkt.ml.armazenagem },
+      shopee: { pagamento: 0, comissao: mkt.shopee.comissao + mkt.shopee.servico + mkt.shopee.transacao, frete: 0, perda, vendedor: 0, custoUn: 4.5 + mkt.shopee.embalagem + mkt.shopee.devolucao + mkt.shopee.frete },
+      tiktok: { pagamento: 0, comissao: mkt.tiktok.comissaoBaixa + mkt.tiktok.outras, frete: 0, perda, vendedor: 0, custoUn: mkt.tiktok.taxaFixaBaixa + mkt.tiktok.embalagem + mkt.tiktok.frete },
+    },
+    participacaoManual: null,
+    estrategicos: [],
+  }
+}
+
+const pct = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 0.95 ? v : null)
+const reais = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e7 ? Math.round(v * 100) / 100 : null)
+
+/** Aplica sobre a base só o que veio válido; com `estrito`, valor inválido vira erro para a tela. */
+function mesclar(base: ConfigCheio, o: unknown, estrito: boolean): ConfigCheio {
+  if (!o || typeof o !== 'object') return base
+  const j = o as Record<string, unknown>
+  const erro = (m: string) => { if (estrito) throw new Error(m) }
+  const cfg: ConfigCheio = { ...base, canais: { ...base.canais } }
+  if (j.margem !== undefined) { const m = pct(j.margem); if (m != null && m <= 0.6) cfg.margem = m; else erro('Margem inválida: digite a porcentagem, por exemplo 20.') }
+  if (Array.isArray(j.fixos)) {
+    const lista: GastoFixo[] = []
+    for (const f of j.fixos.slice(0, 80) as Record<string, unknown>[]) {
+      const nome = typeof f?.nome === 'string' ? f.nome.trim().slice(0, 120) : ''
+      const valor = reais(f?.valor)
+      if (!nome) continue
+      if (valor == null) { erro(`Valor inválido em "${nome}".`); continue }
+      lista.push({ nome, valor })
+    }
+    cfg.fixos = lista
+  }
+  if (j.canais && typeof j.canais === 'object') {
+    for (const c of CANAIS_CHEIO) {
+      const v = (j.canais as Record<string, Record<string, unknown>>)[c.id]
+      if (!v || typeof v !== 'object') continue
+      const atual = { ...cfg.canais[c.id] }
+      for (const k of ['pagamento', 'comissao', 'frete', 'perda', 'vendedor'] as const) {
+        if (v[k] === undefined) continue
+        const n = pct(v[k]); if (n != null) atual[k] = n; else erro(`Percentual inválido em ${c.nome}.`)
+      }
+      if (v.custoUn !== undefined) { const n = reais(v.custoUn); if (n != null && n <= 500) atual.custoUn = n; else erro(`Custo por unidade inválido em ${c.nome}.`) }
+      cfg.canais[c.id] = atual
+    }
+  }
+  if (j.participacaoManual === null) cfg.participacaoManual = null
+  else if (j.participacaoManual && typeof j.participacaoManual === 'object') {
+    const p = {} as Record<CanalId, number>
+    for (const c of CANAIS_CHEIO) p[c.id] = pct(Number((j.participacaoManual as Record<string, unknown>)[c.id]) / 100) != null ? Number((j.participacaoManual as Record<string, unknown>)[c.id]) : 0
+    if (CANAIS_CHEIO.some(c => p[c.id] > 0)) cfg.participacaoManual = p; else erro('Informe a participação de pelo menos um canal.')
+  }
+  if (Array.isArray(j.estrategicos)) cfg.estrategicos = [...new Set(j.estrategicos.filter((s): s is string => typeof s === 'string' && s.length <= 40))].slice(0, 2000)
+  return cfg
+}
+
+export async function lerConfigCheio(): Promise<ConfigCheio> {
+  const base = await padrao()
+  const l = await db.configuracao.findUnique({ where: { chave: CHAVE } })
+  if (!l) return base
+  try { return mesclar(base, JSON.parse(l.valor), false) } catch { return base }
+}
+
+export async function salvarConfigCheio(novo: unknown): Promise<ConfigCheio> {
+  const cfg = mesclar(await lerConfigCheio(), novo, true)
+  const valor = JSON.stringify(cfg)
+  await db.configuracao.upsert({ where: { chave: CHAVE }, update: { valor }, create: { chave: CHAVE, valor, descricao: 'Precificação cheia: gastos fixos, variáveis por canal e margem' } })
+  return cfg
+}
+
+export interface ProdutoCheio {
+  sku: string; nome: string; unidade: 'kg' | 'un'
+  custo: number
+  /** quantidade vendida por mês: média dos últimos 90 dias, todos os canais */
+  qtdMes: number
+  precoAtual: number | null
+}
+
+const dia = (d: Date) => d.toISOString().slice(0, 10)
+
+/** Participação de cada canal no faturamento dos últimos 90 dias (em %). null se o Farol não respondeu. */
+async function participacao90d(): Promise<Record<CanalId, number> | null> {
+  try {
+    const fim = new Date(), ini = new Date(Date.now() - 90 * 86400000)
+    const r = await lerRentabilidade(dia(ini), dia(fim))
+    const soma: Record<CanalId, number> = { fisica: 0, online: 0, ml: 0, shopee: 0, tiktok: 0 }
+    for (const c of r.canais) {
+      const p = (c.plataforma ?? '').toLowerCase()
+      const id: CanalId = p.startsWith('ml') ? 'ml' : p === 'shopee' ? 'shopee' : p === 'tiktok' ? 'tiktok' : /online|site|nuvem/i.test(c.canal) ? 'online' : 'fisica'
+      soma[id] += c.receita
+    }
+    const total = Object.values(soma).reduce((s, v) => s + v, 0)
+    if (total <= 0) return null
+    return Object.fromEntries(CANAIS_CHEIO.map(c => [c.id, Math.round((soma[c.id] / total) * 1000) / 10])) as Record<CanalId, number>
+  } catch { return null }
+}
+
+export async function dadosDoNegocio() {
+  const [config, loja, sug, precos, participacaoFarol] = await Promise.all([
+    lerConfigCheio(), lerConfigLoja(), montarSugestoes(30), lerPrecosFarol(false).catch(() => []), participacao90d(),
+  ])
+  const precoDe = new Map(precos.map(p => [p.sku, p.preco]))
+  // os kits não entram: a venda deles já está somada nos componentes
+  const produtos: ProdutoCheio[] = sug.itens.flatMap(i => {
+    const custo = i.custoRef
+    const qtdMes = i.venda90d / 3
+    if (!custo || custo <= 0 || qtdMes <= 0) return []
+    const preco = precoDe.get(i.sku)
+    return [{ sku: i.sku, nome: i.nome, unidade: i.unidade, custo, qtdMes, precoAtual: preco && preco > 0 ? Number(preco) : null }]
+  })
+  return {
+    config, simples: loja.imposto, produtos,
+    participacaoFarol,
+    semCusto: sug.itens.filter(i => i.venda90d > 0 && !(i.custoRef && i.custoRef > 0)).length,
+  }
+}

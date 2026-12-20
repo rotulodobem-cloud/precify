@@ -11,6 +11,7 @@ import type { Role } from '@/lib/auth'
 
 const links = [
   { href: '/',               label: 'Painel',         icon: LayoutDashboard },
+  { href: '/preco-cheio',    label: 'Calculadora completa', icon: Calculator },
   { divider: true,           label: 'Loja e site' },
   { href: '/precificar',     label: 'Precificar',      icon: Calculator },
   { href: '/analise-precos', label: 'Análise de preços', icon: Percent },

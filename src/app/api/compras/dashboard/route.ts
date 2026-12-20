@@ -77,6 +77,20 @@ export async function GET() {
     .sort((a, b) => Math.abs(b.variacaoPct ?? 0) - Math.abs(a.variacaoPct ?? 0))
   const ranking20 = variacoes.filter(v => v.variacaoPct != null).slice(0, 20)
 
+  // ── Salto de custo ───────────────────────────────────────────
+  // Custo que triplicou (ou caiu para um terço) de uma compra para a seguinte
+  // quase sempre é lançamento errado: caixa no lugar de kg, unidade trocada.
+  const ha90 = Date.now() - 90 * 86400000
+  const saltosCusto = compras
+    .filter(c => c.dataCompra.getTime() >= ha90 && c.custoAnterior != null && c.custoAnterior > 0 && c.custoUnitario > 0)
+    .map(c => ({ c, vezes: c.custoUnitario / c.custoAnterior! }))
+    .filter(x => x.vezes >= 3 || x.vezes <= 1 / 3)
+    .map(({ c, vezes }) => ({
+      id: c.id, data: c.dataCompra, sku: c.skuPrincipal, produto: c.nomeProduto, fornecedor: c.fornecedor,
+      custoAnterior: c.custoAnterior!, custoAtual: c.custoUnitario, quantidade: c.quantidade, custoTotal: c.custoTotal,
+      subiu: vezes >= 3, vezes: vezes >= 3 ? vezes : 1 / vezes,
+    }))
+
   // ── Volume mensal ────────────────────────────────────────────
   const skuMeses: Record<string, { produto: string; meses: Record<string, number> }> = {}
   for (const c of compras) {
@@ -155,6 +169,7 @@ export async function GET() {
     porFornecedor,
     ranking20,
     variacoes,
+    saltosCusto,
     volumeMensal,
     melhorPreco,
     prejudizo,
