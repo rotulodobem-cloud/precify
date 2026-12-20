@@ -9,21 +9,22 @@ import { funcionarioAbreTela, funcionarioChamaRota, INICIO_FUNCIONARIO } from '@
 const CACHE_MS = 20_000
 const sessoes = new Map<string, { ok: boolean; ate: number }>()
 
-async function sessaoValida(request: NextRequest, cookie: string): Promise<boolean> {
+// Endereço do próprio servidor para a conferência. Sempre fixo: o endereço que vem no
+// pedido (cabeçalho Host) pode ser forjado e nunca é usado aqui. Se o servidor não
+// responder nesse endereço, a sessão não vale.
+const INTERNO = (process.env.PRECIFY_INTERNAL_URL || `http://127.0.0.1:${process.env.PORT || 3000}`).replace(/\/+$/, '')
+
+async function sessaoValida(cookie: string): Promise<boolean> {
   const guardada = sessoes.get(cookie)
   if (guardada && guardada.ate > Date.now()) return guardada.ok
   let ok = false
-  // primeiro pelo endereço local do servidor; se não der, pelo endereço público
-  const bases = [`http://127.0.0.1:${process.env.PORT || 3000}`, request.nextUrl.origin]
-  for (const base of bases) {
-    try {
-      const r = await fetch(`${base}/api/auth/sessao`, { headers: { cookie: `${COOKIE_AUTH}=${cookie}` }, cache: 'no-store' })
-      if (r.ok) { ok = (await r.json()).ok === true; break }
-    } catch { /* tenta o próximo endereço */ }
-  }
+  try {
+    const r = await fetch(`${INTERNO}/api/auth/sessao`, { headers: { cookie: `${COOKIE_AUTH}=${cookie}` }, cache: 'no-store' })
+    if (r.ok) ok = (await r.json()).ok === true
+  } catch { /* sem resposta: não vale */ }
   if (sessoes.size > 200) sessoes.clear()
   sessoes.set(cookie, { ok, ate: Date.now() + CACHE_MS })
-  return ok   // sem resposta, a sessão não vale
+  return ok
 }
 
 export async function middleware(request: NextRequest) {
@@ -40,7 +41,7 @@ export async function middleware(request: NextRequest) {
 
   const cookie = request.cookies.get(COOKIE_AUTH)?.value
   let role: Role | null = roleFromCookie(cookie)
-  if (!role && pareceSessaoFuncionario(cookie) && (await sessaoValida(request, cookie))) role = 'funcionario'
+  if (!role && pareceSessaoFuncionario(cookie) && (await sessaoValida(cookie))) role = 'funcionario'
 
   if (!role) {
     if (isApi) return NextResponse.json({ error: 'Não autenticado' }, { status: 401 })

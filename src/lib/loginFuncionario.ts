@@ -30,55 +30,56 @@ export async function definirFuncionario(usuario: unknown, senha: unknown) {
   const valor = JSON.stringify({ usuario: u, sal, hash: resumo(s, sal) } satisfies Guardado)
   await db.configuracao.upsert({ where: { chave: CHAVE }, update: { valor }, create: { chave: CHAVE, valor, descricao: 'Login do funcionário (resumo da senha, não a senha)' } })
   // login trocado: quem estava dentro com o login antigo sai
-  await db.configuracao.deleteMany({ where: { chave: CHAVE_SESSOES } })
+  await apagarSessoes()
   return u
 }
 
 export async function removerFuncionario() {
-  await db.configuracao.deleteMany({ where: { chave: { in: [CHAVE, CHAVE_SESSOES] } } })
+  await db.configuracao.deleteMany({ where: { chave: CHAVE } })
+  await apagarSessoes()
 }
 
 // ── Sessões ──────────────────────────────────────────────────
-// Cada login do funcionário gera um token aleatório. No banco fica só o resumo
-// do token e a validade. Trocar ou remover o login apaga todas as sessões.
-const CHAVE_SESSOES = 'sessoes_funcionario'
+// Cada login do funcionário gera um token aleatório. Cada sessão é uma linha
+// própria no banco (chave "sessao_func:<resumo do token>"), com a validade e o
+// sal do login em que nasceu. Uma sessão só vale enquanto esse sal for o do
+// login atual: trocar ou remover o login invalida todas, mesmo que alguma linha
+// antiga sobreviva. Não há lista para regravar, então dois logins ao mesmo
+// tempo não se atrapalham.
+const PREFIXO_SESSAO = 'sessao_func:'
 export const VALIDADE_SESSAO_S = 12 * 3600
-interface Sessao { hash: string; exp: number }
 const resumoToken = (t: string) => crypto.createHash('sha256').update(t).digest('hex')
 
-async function lerSessoes(): Promise<Sessao[]> {
-  const l = await db.configuracao.findUnique({ where: { chave: CHAVE_SESSOES } })
-  if (!l) return []
-  try {
-    const j = JSON.parse(l.valor) as Sessao[]
-    return Array.isArray(j) ? j.filter(s => s && typeof s.hash === 'string' && s.exp * 1000 > Date.now()) : []
-  } catch { return [] }
-}
-async function gravarSessoes(lista: Sessao[]) {
-  const valor = JSON.stringify(lista.slice(-20))
-  await db.configuracao.upsert({ where: { chave: CHAVE_SESSOES }, update: { valor }, create: { chave: CHAVE_SESSOES, valor, descricao: 'Sessões abertas do funcionário (resumos, não os tokens)' } })
-}
-
-/** Abre uma sessão e devolve o valor do cookie. */
+/** Abre uma sessão para o login atual e devolve o valor do cookie. */
 export async function abrirSessaoFuncionario(): Promise<string> {
+  const g = await ler()
+  if (!g) throw new Error('Não existe login de funcionário.')
   const token = crypto.randomBytes(32).toString('hex')
-  await gravarSessoes([...(await lerSessoes()), { hash: resumoToken(token), exp: Math.floor(Date.now() / 1000) + VALIDADE_SESSAO_S }])
+  const exp = Math.floor(Date.now() / 1000) + VALIDADE_SESSAO_S
+  await db.configuracao.create({ data: { chave: PREFIXO_SESSAO + resumoToken(token), valor: JSON.stringify({ exp, sal: g.sal }), descricao: 'Sessão do funcionário (resumo do token)' } })
+  // faxina das vencidas (linhas com mais de 12 horas)
+  await db.configuracao.deleteMany({ where: { chave: { startsWith: PREFIXO_SESSAO }, updatedAt: { lt: new Date(Date.now() - VALIDADE_SESSAO_S * 1000) } } }).catch(() => {})
   return 'f.' + token
 }
 
-/** O cookie é de uma sessão de funcionário que ainda vale? */
+/** O cookie é de uma sessão de funcionário que ainda vale para o login atual? */
 export async function sessaoFuncionarioValida(cookie: string | undefined): Promise<boolean> {
   if (!cookie || !/^f\.[0-9a-f]{64}$/.test(cookie)) return false
-  const h = Buffer.from(resumoToken(cookie.slice(2)))
-  return (await lerSessoes()).some(s => { const b = Buffer.from(s.hash); return b.length === h.length && crypto.timingSafeEqual(b, h) })
+  const [linha, g] = await Promise.all([db.configuracao.findUnique({ where: { chave: PREFIXO_SESSAO + resumoToken(cookie.slice(2)) } }), ler()])
+  if (!linha || !g) return false
+  try {
+    const j = JSON.parse(linha.valor) as { exp?: number; sal?: string }
+    return typeof j.exp === 'number' && j.exp * 1000 > Date.now() && j.sal === g.sal
+  } catch { return false }
 }
 
 export async function fecharSessaoFuncionario(cookie: string | undefined) {
-  if (!cookie || !cookie.startsWith('f.')) return
-  const h = resumoToken(cookie.slice(2))
-  const atuais = await lerSessoes()
-  if (atuais.some(s => s.hash === h)) await gravarSessoes(atuais.filter(s => s.hash !== h))
+  if (!cookie || !/^f\.[0-9a-f]{64}$/.test(cookie)) return
+  await db.configuracao.deleteMany({ where: { chave: PREFIXO_SESSAO + resumoToken(cookie.slice(2)) } })
 }
+
+/** Derruba todas as sessões abertas. */
+const apagarSessoes = () => db.configuracao.deleteMany({ where: { chave: { startsWith: PREFIXO_SESSAO } } })
 
 export async function conferirFuncionario(usuario: string, senha: string): Promise<boolean> {
   const g = await ler()
