@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import db from '@/lib/db'
+import { skuDoCadastro, criticarCusto } from '@/lib/criticaCompra'
 
 const VARIACOES_PADRAO = [
   { sufixo: '0100', nome: '100g',  pesoGramas: 100  },
@@ -21,7 +22,18 @@ interface LinhaConfirmada {
 }
 
 export async function POST(req: NextRequest) {
-  const { linhas }: { linhas: LinhaConfirmada[] } = await req.json()
+  const { linhas, confirmados }: { linhas: LinhaConfirmada[]; confirmados?: string[] } = await req.json()
+
+  // Travas: código em maiúsculas e sem espaço; custo mais de 3 vezes diferente da última
+  // compra não sobe sem conferência. Nada é gravado enquanto houver crítica pendente.
+  const jaConferidos = new Set(Array.isArray(confirmados) ? confirmados.map(String) : [])
+  const criticas = []
+  for (const linha of linhas) {
+    linha.skuFinal = await skuDoCadastro(linha.skuFinal)
+    const c = await criticarCusto(linha.skuFinal, linha.nomeProduto ?? linha.skuFinal, Number(linha.quantidade), Number(linha.valorTotal))
+    if (c && !jaConferidos.has(linha.skuFinal)) criticas.push(c)
+  }
+  if (criticas.length) return NextResponse.json({ error: 'Confira os valores destacados antes de lançar.', criticas }, { status: 409 })
 
   const resultados = []
   let criados = 0

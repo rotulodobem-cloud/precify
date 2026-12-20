@@ -62,6 +62,9 @@ export default function ImportarPage() {
   const [resultado, setResultado] = useState<Record<string, unknown> | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [error, setError] = useState('')
+  interface Critica { sku: string; produto: string; custoLancado: number; quantidade: number; custoTotal: number; ultimoCusto: number; ultimaData: string; ultimaQuantidade: number; ultimoFornecedor: string; subiu: boolean; vezes: number }
+  const [criticas, setCriticas] = useState<Critica[]>([])
+  const [conferidos, setConferidos] = useState<Record<string, boolean>>({})
   const ref = useRef<HTMLInputElement>(null)
 
   // lista única
@@ -131,7 +134,14 @@ export default function ImportarPage() {
     const semSku = linhas.filter(l => !l.skuFinal.trim())
     if (semSku.length) { setError(`${semSku.length} linha(s) sem SKU.`); return }
     setConfirmando(true); setError('')
-    const r = await fetch('/api/importar/confirmar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ linhas: linhas.map(l => ({ ...l, skuFinal: l.skuFinal.trim() })) }) })
+    const r = await fetch('/api/importar/confirmar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ linhas: linhas.map(l => ({ ...l, skuFinal: l.skuFinal.replace(/\s+/g, '').toUpperCase() })), confirmados: Object.keys(conferidos).filter(k => conferidos[k]) }) })
+    if (r.status === 409) {
+      // custo muito diferente da última compra: nada foi lançado, é preciso conferir a nota
+      const d = await r.json().catch(() => ({}))
+      setCriticas(d.criticas ?? []); setError('Nada foi lançado ainda. Confira na nota fiscal os valores destacados em vermelho.'); setConfirmando(false)
+      return
+    }
+    setCriticas([]); setConferidos({})
     setResultado(await r.json()); setEtapa('concluido'); setConfirmando(false)
   }
 
@@ -344,6 +354,26 @@ export default function ImportarPage() {
               </div>
             </div>
           </div>))}</div>
+          {criticas.length > 0 && (
+            <div className="rounded-xl border-2 border-red-400 bg-red-50 p-3 space-y-2">
+              <p className="text-sm font-bold text-red-800">Pare e confira na nota fiscal. Nada foi lançado ainda.</p>
+              {criticas.map(c => (
+                <div key={c.sku} className="bg-white rounded-lg border border-red-200 p-2.5 text-sm">
+                  <div className="font-semibold text-gray-900">{c.produto} <span className="font-mono text-xs text-gray-400">{c.sku}</span></div>
+                  <div className="text-gray-700 mt-0.5">
+                    O valor está correto? Foi lançado <strong className="text-red-700">R$ {c.custoLancado.toFixed(2).replace('.', ',')}</strong> por unidade/kg ({c.quantidade} por R$ {c.custoTotal.toFixed(2).replace('.', ',')}).
+                    Na última compra, em {new Date(c.ultimaData).toLocaleDateString('pt-BR')}, foi <strong>R$ {c.ultimoCusto.toFixed(2).replace('.', ',')}</strong> ({c.ultimoFornecedor}, quantidade {c.ultimaQuantidade}).
+                    {' '}Isso é <strong className="text-red-700">{c.vezes.toFixed(1).replace('.', ',')} vezes {c.subiu ? 'mais caro' : 'mais barato'}</strong>.
+                  </div>
+                  <div className="text-xs text-gray-500 mt-1">O erro mais comum é a quantidade: caixas ou pacotes no lugar de kg ou unidades. Corrija a linha na tabela acima, ou marque abaixo se a nota confirma esse valor.</div>
+                  <label className="flex items-center gap-2 mt-1.5 text-sm font-medium text-gray-800">
+                    <input type="checkbox" checked={!!conferidos[c.sku]} onChange={e => setConferidos(p => ({ ...p, [c.sku]: e.target.checked }))} />
+                    Conferi na nota fiscal: o valor está certo
+                  </label>
+                </div>
+              ))}
+            </div>
+          )}
           <button onClick={confirmar} disabled={confirmando} className="btn-primary w-full justify-center py-3 font-semibold">{confirmando ? <Spinner size={16} /> : <CheckCircle2 size={16} />}{confirmando ? 'Lançando…' : `Confirmar ${linhas.length} compra(s)`}</button>
         </div>)}
         {etapa === 'concluido' && resultado && (<div className="space-y-4">

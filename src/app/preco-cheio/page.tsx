@@ -2,7 +2,7 @@
 // Calculadora completa: o preço paga custo, gastos variáveis do canal, a parte
 // dos gastos fixos da empresa e ainda deixa a margem de lucro desejada.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { RefreshCw, Plus, Trash2, Search, Star } from 'lucide-react'
+import { RefreshCw, Plus, Trash2, Search, Star, Lock } from 'lucide-react'
 import { Spinner, Alert } from '@/components/ui'
 import {
   CANAIS_CHEIO, CAMPOS_VARIAVEIS, negocio, precoCheio, markupMinimo, simular, alertaDoPreco, miniDre, variavelMedio, variavelDoCanal,
@@ -27,7 +27,56 @@ const ROTULO_ALERTA = {
   abaixo_da_meta: { txt: 'abaixo da meta de lucro', cls: 'bg-atencao/10 text-atencao border-atencao/40' },
 } as const
 
+/** Porta da tela: pede o PIN (ou cria, no primeiro acesso) antes de mostrar qualquer número. */
+function PortaPin({ onLiberar }: { onLiberar: () => void }) {
+  const [estado, setEstado] = useState<'carregando' | 'criar' | 'entrar'>('carregando')
+  const [pin, setPin] = useState('')
+  const [repete, setRepete] = useState('')
+  const [erro, setErro] = useState('')
+  const [enviando, setEnviando] = useState(false)
+  useEffect(() => {
+    fetch('/api/preco-cheio/pin').then(r => r.json()).then(d => { if (d.liberado) onLiberar(); else setEstado(d.definido ? 'entrar' : 'criar') }).catch(() => setEstado('entrar'))
+  }, [onLiberar])
+  const enviar = async () => {
+    setErro('')
+    if (!/^[0-9]{4,8}$/.test(pin)) { setErro('O PIN tem de 4 a 8 números.'); return }
+    if (estado === 'criar' && pin !== repete) { setErro('Os dois PINs não são iguais.'); return }
+    setEnviando(true)
+    try {
+      const r = await fetch('/api/preco-cheio/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin, criar: estado === 'criar' }) })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok) { setErro(d.error ?? 'Não foi possível entrar.'); setPin(''); setRepete(''); if (r.status === 409) setEstado('entrar'); return }
+      onLiberar()
+    } catch { setErro('Sem conexão com o servidor.') }
+    finally { setEnviando(false) }
+  }
+  if (estado === 'carregando') return <div className="flex items-center gap-2 text-sm text-tinta-fraca"><Spinner size={14} /> Abrindo…</div>
+  return (
+    <div className="max-w-sm mx-auto mt-16 card p-6 space-y-3 text-center">
+      <div className="w-12 h-12 rounded-full bg-rdb-50 text-rdb-700 flex items-center justify-center mx-auto"><Lock size={22} /></div>
+      <h1 className="page-title">Calculadora completa</h1>
+      <p className="text-sm text-tinta-fraca">{estado === 'criar' ? 'Primeiro acesso: crie um PIN de 4 a 8 números. Só quem souber o PIN abre esta tela.' : 'Área restrita. Digite o PIN para abrir.'}</p>
+      {erro && <Alert type="error">{erro}</Alert>}
+      <input className="inp text-center text-2xl tracking-[0.4em]" type="password" inputMode="numeric" autoComplete="off" maxLength={8} autoFocus value={pin} placeholder="••••"
+        onChange={e => setPin(e.target.value.replace(/[^0-9]/g, ''))} onKeyDown={e => { if (e.key === 'Enter' && estado === 'entrar') enviar() }} />
+      {estado === 'criar' && (
+        <input className="inp text-center text-2xl tracking-[0.4em]" type="password" inputMode="numeric" autoComplete="off" maxLength={8} value={repete} placeholder="repita"
+          onChange={e => setRepete(e.target.value.replace(/[^0-9]/g, ''))} onKeyDown={e => { if (e.key === 'Enter') enviar() }} />
+      )}
+      <button className="btn-primary w-full justify-center" onClick={enviar} disabled={enviando}>{enviando ? <Spinner size={13} /> : <Lock size={14} />} {estado === 'criar' ? 'Criar PIN e abrir' : 'Abrir'}</button>
+      <p className="text-[11px] text-tinta-fraca">Depois de aberto, vale por 8 horas neste navegador. Cinco erros seguidos travam por 10 minutos.</p>
+    </div>
+  )
+}
+
 export default function PrecoCheioPage() {
+  const [aberta, setAberta] = useState(false)
+  const liberar = useCallback(() => setAberta(true), [])
+  if (!aberta) return <PortaPin onLiberar={liberar} />
+  return <Calculadora onTrancar={() => setAberta(false)} />
+}
+
+function Calculadora({ onTrancar }: { onTrancar: () => void }) {
   const [d, setD] = useState<Dados | null>(null)
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState('')
@@ -59,6 +108,7 @@ export default function PrecoCheioPage() {
     try {
       const r = await fetch('/api/preco-cheio')
       const j = await r.json().catch(() => ({}))
+      if (r.status === 401) { onTrancar(); return }   // o PIN venceu: volta para a porta
       if (!r.ok) throw new Error(j.error)
       aplicar(j)
     } catch (e) { setErro((e as Error).message || 'Não foi possível carregar a calculadora.') }
@@ -70,6 +120,7 @@ export default function PrecoCheioPage() {
     setErro(''); setOk('')
     const r = await fetch('/api/preco-cheio', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
     const j = await r.json().catch(() => ({}))
+    if (r.status === 401) { onTrancar(); return }
     if (!r.ok) { setErro(j.error ?? 'Não foi possível salvar.'); return }
     if (d) aplicar({ ...d, config: j.config })
     setOk(msg); setTimeout(() => setOk(''), 5000)
@@ -138,7 +189,17 @@ export default function PrecoCheioPage() {
           <h1 className="page-title">Calculadora completa (com gastos fixos)</h1>
           <p className="text-sm text-tinta-fraca mt-0.5">O preço paga o custo, os gastos variáveis do canal, a parte dos gastos fixos da empresa e ainda deixa a margem de lucro desejada. É a conta do negócio inteiro.</p>
         </div>
-        <button onClick={carregar} className="btn-ghost text-xs" disabled={loading}>{loading ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar</button>
+        <div className="flex gap-2">
+          <button onClick={carregar} className="btn-ghost text-xs" disabled={loading}>{loading ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar</button>
+          <button className="btn-ghost text-xs" title="Trocar o PIN desta tela" onClick={async () => {
+            const atual = window.prompt('PIN atual:'); if (!atual) return
+            const novo = window.prompt('PIN novo (4 a 8 números):'); if (!novo) return
+            const r = await fetch('/api/preco-cheio/pin', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ atual, novo }) })
+            const j = await r.json().catch(() => ({}))
+            if (r.ok) { setOk('PIN trocado.'); setTimeout(() => setOk(''), 5000) } else setErro(j.error ?? 'Não foi possível trocar o PIN.')
+          }}>Trocar PIN</button>
+          <button className="btn-ghost text-xs" title="Fecha a calculadora neste navegador" onClick={async () => { await fetch('/api/preco-cheio/pin', { method: 'DELETE' }); onTrancar() }}><Lock size={13} /> Trancar</button>
+        </div>
       </div>
 
       {erro && <Alert type="error">{erro}</Alert>}

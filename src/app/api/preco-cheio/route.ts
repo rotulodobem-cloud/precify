@@ -4,10 +4,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { dadosDoNegocio, salvarConfigCheio } from '@/lib/precoCheioServidor'
 import { ErroFarol } from '@/lib/giroEstoque'
+import { COOKIE_PIN, liberado } from '@/lib/pinCheio'
+
+const semPin = () => NextResponse.json({ error: 'Digite o PIN da Calculadora completa.', pin: true }, { status: 401 })
 
 export const dynamic = 'force-dynamic'
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!(await liberado(req.cookies.get(COOKIE_PIN)?.value))) return semPin()
   try {
     return NextResponse.json(await dadosDoNegocio())
   } catch (e) {
@@ -18,6 +22,7 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
+  if (!(await liberado(req.cookies.get(COOKIE_PIN)?.value))) return semPin()
   const b = await req.json().catch(() => null)
   if (!b || typeof b !== 'object') return NextResponse.json({ error: 'Envie os dados.' }, { status: 400 })
   try {

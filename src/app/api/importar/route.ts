@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import * as XLSX from 'xlsx'
 import { saveCompra } from '@/lib/saveCompra'
+import { skuDoCadastro, criticarCusto, textoDaCritica } from '@/lib/criticaCompra'
 
 function parseExcelDate(v: unknown): Date | null {
   if (!v) return null
@@ -52,9 +53,13 @@ async function importarCompras(wb: XLSX.WorkBook) {
         continue
       }
 
+      const skuCerto = await skuDoCadastro(skuRaw)
+      const critica = await criticarCusto(skuCerto, produto, qtd, custoT)
+      if (critica) { avisos.push('NÃO IMPORTADO — ' + textoDaCritica(critica)); continue }
+
       await saveCompra({
         dataCompra: dataCompra.toISOString(),
-        skuPrincipal: skuRaw,
+        skuPrincipal: skuCerto,
         nomeProduto: produto,
         fornecedor: fornec,
         quantidade: qtd,
