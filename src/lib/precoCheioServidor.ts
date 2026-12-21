@@ -88,7 +88,9 @@ function mesclar(base: ConfigCheio, o: unknown, estrito: boolean): ConfigCheio {
     const lista: GastoFixo[] = []
     for (const f of j.fixos.slice(0, 80) as Record<string, unknown>[]) {
       const nome = typeof f?.nome === 'string' ? f.nome.trim().slice(0, 120) : ''
-      const valor = reais(f?.valor)
+      // valor negativo é um ajuste: desconta de uma linha que veio do DRE (ex.: aluguel que vai baixar)
+      const bruto = typeof f?.valor === 'number' ? f.valor : NaN
+      const valor = bruto < 0 ? (reais(-bruto) != null ? -reais(-bruto)! : null) : reais(bruto)
       if (!nome) continue
       if (valor == null) { erro(`Valor inválido em "${nome}".`); continue }
       const dre = LINHAS_DRE.includes(Number(f?.dre)) ? Number(f.dre) : undefined

@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import db from '@/lib/db'
 import { roleFromCookie } from '@/lib/auth'
 import { lerPrecosFarol, ErroFarol } from '@/lib/giroEstoque'
-import { lerConfigLoja } from '@/lib/configLoja'
+import { lerConfigLojaComRegua } from '@/lib/reguaCheia'
 import { analisar, curvaAbc } from '@/lib/precificacaoLoja'
 
 export const dynamic = 'force-dynamic'
@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
   }
 
   const [config, produtos, kits] = await Promise.all([
-    lerConfigLoja(),
+    lerConfigLojaComRegua(atualizar),
     db.produto.findMany({
       where: { status: 'ativo' },
       select: { skuPrincipal: true, nome: true, categoria: true, unidadeCompra: true, custoAtualizado: true, custoPorKg: true, custoUnitario: true, dataUltimaCompra: true, fornecedorPrincipal: true },

@@ -1,4 +1,5 @@
 'use client'
+import type { ConfigLojaRegua } from '@/lib/reguaCheia'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -11,6 +12,8 @@ import {
 
 const brl = (v?: number | null) => v != null ? new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v) : '—'
 const pct = (v?: number | null, casas = 1) => v != null ? `${(v * 100).toFixed(casas).replace('.', ',')}%` : '—'
+// com a régua da Calculadora completa, meta, mínimo e atenção deixam de ser digitados
+const DA_REGUA = ['meta', 'minimo', 'atencao']
 const num = (s: string) => { const v = parseFloat(s.replace(/\./g, '').replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : null }
 
 interface Item {
@@ -34,7 +37,7 @@ function PrecificarContent() {
   const sp = useSearchParams()
   const router = useRouter()
   const [itens, setItens] = useState<Item[]>([])
-  const [config, setConfig] = useState<ConfigLoja>(CONFIG_LOJA_PADRAO)
+  const [config, setConfig] = useState<ConfigLojaRegua>(CONFIG_LOJA_PADRAO)
   const [aviso, setAviso] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState('')
@@ -105,7 +108,7 @@ function PrecificarContent() {
   }, [loading])
   const salvarConfig = async () => {
     setSalvando(true); setErro('')
-    const corpo = Object.fromEntries(CAMPOS_CONFIG_LOJA.map(c => {
+    const corpo = Object.fromEntries(CAMPOS_CONFIG_LOJA.filter(c => config.fixos == null || !DA_REGUA.includes(c.chave)).map(c => {
       const v = parseFloat((form[c.chave] ?? '').replace(',', '.'))
       return [c.chave, c.tipo === 'pct' ? v / 100 : v]
     }))
@@ -143,7 +146,7 @@ function PrecificarContent() {
             <button onClick={() => setEditando(false)} className="text-tinta-fraca hover:text-tinta"><X size={16} /></button>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {CAMPOS_CONFIG_LOJA.map(c => (
+            {CAMPOS_CONFIG_LOJA.filter(c => config.fixos == null || !DA_REGUA.includes(c.chave)).map(c => (
               <div key={c.chave}>
                 <label className="lbl">{c.rotulo} ({c.tipo === 'pct' ? '%' : 'R$'})</label>
                 <input className="inp" inputMode="decimal" value={form[c.chave] ?? ''} onChange={e => setForm(p => ({ ...p, [c.chave]: e.target.value }))} />
@@ -220,7 +223,7 @@ function PrecificarContent() {
                   <div className="text-[10px] text-tinta-fraca">{num(custoSim) ? 'custo de teste' : item.composicao != null ? 'soma da composição do kit' : item.dataUltimaCompra ? `última compra ${new Date(item.dataUltimaCompra).toLocaleDateString('pt-BR')}` : livre ? 'digite abaixo' : 'sem compra registrada'}</div>
                 </div>
                 <div className="bg-rdb-50 rounded-xl p-3">
-                  <div className="text-[11px] text-tinta-fraca">Preço ideal para {pct(config.meta, 0)} de margem</div>
+                  <div className="text-[11px] text-tinta-fraca">{config.lucro != null ? `Preço ideal para ${pct(config.lucro, 0)} de lucro` : `Preço ideal para ${pct(config.meta, 0)} de margem`}</div>
                   <div className="text-lg font-bold text-rdb-700 tabular-nums">{brl(a.precoIdeal)}</div>
                   <div className="text-[10px] text-tinta-fraca">
                     {a0?.ajusteParaMeta != null && item.preco ? (a0.ajusteParaMeta > 0.005 ? `faltam ${brl(a0.ajusteParaMeta)} no preço atual` : `preço atual está ${brl(-a0.ajusteParaMeta)} acima`) : 'por ' + un}
@@ -229,6 +232,7 @@ function PrecificarContent() {
                 <div className="bg-rdb-50 rounded-xl p-3">
                   <div className="text-[11px] text-tinta-fraca">Margem ({base.toLowerCase()})</div>
                   <div className={`text-lg font-bold tabular-nums ${a.semaforo === 'VERMELHO' ? 'text-perigo' : a.semaforo === 'AMARELO' ? 'text-atencao' : 'text-ok'}`}>{pct(a.margem)}</div>
+                  {config.fixos != null && a.margem != null && <div className={`text-[11px] font-semibold ${a.margem - config.fixos < 0 ? 'text-perigo' : 'text-tinta'}`}>lucro {pct(a.margem - config.fixos)} depois dos fixos</div>}
                   <div className="text-[10px] text-tinta-fraca">desconto máximo {pct(a.descontoMaximo)} ({brl(a.descontoMaximoReais)})</div>
                 </div>
               </div>
@@ -253,9 +257,16 @@ function PrecificarContent() {
                   ['Imposto Simples', pct(config.imposto)],
                   ['Taxas de pagamento e caixa', pct(config.taxaVariavel, 2)],
                   ['Perda no fracionamento', pct(config.perda)],
-                  ['Meta de margem', pct(config.meta, 0)],
-                  ['Margem mínima por produto', pct(config.minimo, 0)],
-                  ['Zona de atenção por pacote', pct(config.atencao, 0)],
+                  ...(config.fixos != null && config.lucro != null ? [
+                    ['Parte dos gastos fixos', pct(config.fixos)],
+                    ['Lucro desejado', pct(config.lucro, 0)],
+                    ['Margem para a meta (fixos + lucro)', pct(config.meta)],
+                    ['Margem mínima (só paga os fixos)', pct(config.minimo)],
+                  ] : [
+                    ['Meta de margem', pct(config.meta, 0)],
+                    ['Margem mínima por produto', pct(config.minimo, 0)],
+                    ['Zona de atenção por pacote', pct(config.atencao, 0)],
+                  ]),
                 ].map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-3"><dt className="text-tinta-fraca">{k}</dt><dd className="font-medium tabular-nums">{v}</dd></div>
                 ))}
@@ -296,7 +307,7 @@ function PrecificarContent() {
           <div className="card">
             <div className="px-4 py-3 border-b border-rdb-100">
               <h2 className="section-title">Simulações de promoção</h2>
-              <p className="text-xs text-tinta-fraca mt-0.5">Margem estimada antes do frete; o limite de desconto mantém o piso de {pct(config.minimo, 0)}</p>
+              <p className="text-xs text-tinta-fraca mt-0.5">Margem estimada antes do frete; o limite de desconto mantém o piso de {pct(config.minimo, 0)}{config.fixos != null ? ' (o que paga os gastos fixos)' : ''}</p>
             </div>
             <table className="w-full">
               <thead className="tbl-head"><tr>

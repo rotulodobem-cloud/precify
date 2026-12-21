@@ -1,4 +1,5 @@
 'use client'
+import type { ConfigLojaRegua } from '@/lib/reguaCheia'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Search, RefreshCw, Copy, Check, Download, Calculator } from 'lucide-react'
@@ -21,7 +22,7 @@ type Piso = 'minimo' | 'atencao' | 'meta'
 export default function PromocoesPage() {
   const [precos, setPrecos] = useState<ItemPreco[]>([])
   const [giro, setGiro] = useState<Map<string, ItemGiro>>(new Map())
-  const [config, setConfig] = useState<ConfigLoja>(CONFIG_LOJA_PADRAO)
+  const [config, setConfig] = useState<ConfigLojaRegua>(CONFIG_LOJA_PADRAO)
   const [aviso, setAviso] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState('')
@@ -159,9 +160,9 @@ export default function PromocoesPage() {
           <label className="flex items-center gap-1.5">
             Margem a preservar:
             <select className="inp-sm w-auto" value={piso} onChange={e => setPiso(e.target.value as Piso)}>
-              <option value="minimo">mínima ({pct(config.minimo, 0)})</option>
-              <option value="atencao">zona de atenção ({pct(config.atencao, 0)})</option>
-              <option value="meta">meta ({pct(config.meta, 0)})</option>
+              <option value="minimo">{config.lucro != null ? 'só pagar os gastos fixos' : 'mínima'} ({pct(config.minimo, 0)})</option>
+              <option value="atencao">{config.lucro != null ? `lucro de ${pct(config.lucro / 2, 0)}` : 'zona de atenção'} ({pct(config.atencao, 0)})</option>
+              <option value="meta">{config.lucro != null ? `lucro de ${pct(config.lucro, 0)}` : 'meta'} ({pct(config.meta, 0)})</option>
             </select>
           </label>
           <label className="flex items-center gap-1.5"><input type="checkbox" checked={soSobrando} onChange={e => setSoSobrando(e.target.checked)} /> Só com estoque sobrando (parado ou mais de 60 dias)</label>

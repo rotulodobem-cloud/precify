@@ -396,7 +396,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
       {/* ── GASTOS FIXOS ── */}
       {aba === 'fixos' && (
         <div className="card p-4 space-y-3 max-w-3xl">
-          <p className="text-sm text-tinta-fraca">Valor por mês de cada gasto fixo (use a média dos últimos 3 meses do DRE). Entram pró-labore, salários e encargos, provisões de 13º e férias, aluguel, contador, sistemas, internet, energia, água e publicidade. Investimentos (computador, móveis, veículo) não entram.</p>
+          <p className="text-sm text-tinta-fraca">Valor por mês de cada gasto fixo (use a média dos últimos 3 meses do DRE). Entram pró-labore, salários e encargos, provisões de 13º e férias, aluguel, contador, sistemas, internet, energia, água e publicidade. Investimentos (computador, móveis, veículo) não entram. Um valor negativo funciona como ajuste, para descontar algo que o DRE ainda não mostra.</p>
           {fixos.map((f, i) => (
             <div key={i} className="flex items-center gap-2">
               <input className="inp flex-1" value={f.nome} placeholder="Nome do gasto" onChange={e => setFixos(l => l.map((x, k) => (k === i ? { ...x, nome: e.target.value } : x)))} />
@@ -413,7 +413,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
             <div className="text-sm">Total: <strong className="text-lg">{brl(fixos.reduce((s, f) => s + (num(f.valor) ?? 0), 0))}</strong> por mês</div>
             <button className="btn-primary" onClick={() => {
               const lista: GastoFixo[] = []
-              for (const f of fixos) { if (!f.nome.trim()) continue; const v = num(f.valor); if (v == null || v < 0) { setErro(`Valor inválido em "${f.nome}".`); return } lista.push(f.dre ? { nome: f.nome.trim(), valor: v, dre: f.dre } : { nome: f.nome.trim(), valor: v }) }
+              for (const f of fixos) { if (!f.nome.trim()) continue; const v = num(f.valor); if (v == null) { setErro(`Valor inválido em "${f.nome}".`); return } lista.push(f.dre ? { nome: f.nome.trim(), valor: v, dre: f.dre } : { nome: f.nome.trim(), valor: v }) }
               salvar({ fixos: lista }, 'Gastos fixos salvos. Todos os preços foram recalculados.')
             }}>Salvar gastos fixos</button>
           </div>

@@ -22,10 +22,10 @@ const SIT: Record<Situacao, { rotulo: string; cor: string; ativo: string; badge:
   SEM_DADOS:      { rotulo: 'Sem dados',      cor: 'text-tinta-fraca', ativo: 'border-rdb-300 bg-rdb-50',   badge: 'badge-gray',  ordem: 3 },
 }
 
-function oQueFazer(i: Item, meta: number): string {
+function oQueFazer(i: Item, meta: number, lucro: number | null): string {
   if (i.situacao === 'SEM_DADOS') return !i.custo ? 'Cadastrar custo (lançar compra)' : 'Sem preço no Bling'
   if (i.situacao === 'CRITICO') return 'Rever preço'
-  if (i.situacao === 'ABAIXO_DA_META') return `Avaliar reajuste para ${(meta * 100).toFixed(0)}%`
+  if (i.situacao === 'ABAIXO_DA_META') return lucro != null ? `Avaliar reajuste para lucrar ${(lucro * 100).toFixed(0)}%` : `Avaliar reajuste para ${(meta * 100).toFixed(0)}%`
   return i.descontoMaximo ? `Aceita até ${pct(i.descontoMaximo)} de desconto` : 'Manter'
 }
 
@@ -33,6 +33,8 @@ export default function AnalisePrecosPage() {
   const [itens, setItens] = useState<Item[]>([])
   const [meta, setMeta] = useState(0.3)
   const [minimo, setMinimo] = useState(0.18)
+  // régua da Calculadora completa: parte dos gastos fixos e lucro desejado (null = régua antiga)
+  const [regua, setRegua] = useState<{ fixos: number; lucro: number } | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState('')
@@ -48,6 +50,7 @@ export default function AnalisePrecosPage() {
       if (!r.ok) throw new Error()
       const d = await r.json()
       setItens(d.itens); setMeta(d.config.meta); setMinimo(d.config.minimo); setAviso(d.avisoFarol)
+      setRegua(d.config.fixos != null && d.config.lucro != null ? { fixos: d.config.fixos, lucro: d.config.lucro } : null)
     } catch { setErro('Não foi possível carregar a análise. Tente de novo.') }
     finally { setLoading(false) }
   }, [])
@@ -89,7 +92,9 @@ export default function AnalisePrecosPage() {
             <div className={`stat-value ${SIT[s].cor}`}>{loading ? '…' : contagem[s]}</div>
             <div className="text-xs font-medium text-tinta mt-0.5">{SIT[s].rotulo}</div>
             <div className="text-[11px] text-tinta-fraca mt-0.5">
-              {s === 'CRITICO' ? `margem abaixo de ${(minimo * 100).toFixed(0)}%` : s === 'ABAIXO_DA_META' ? `entre ${(minimo * 100).toFixed(0)}% e ${(meta * 100).toFixed(0)}%` : s === 'NA_META' ? `${(meta * 100).toFixed(0)}% ou mais` : 'sem custo ou sem preço'}
+              {regua
+                ? (s === 'CRITICO' ? `não paga os gastos fixos (margem abaixo de ${(minimo * 100).toFixed(0)}%)` : s === 'ABAIXO_DA_META' ? `paga os fixos, mas lucra menos de ${(regua.lucro * 100).toFixed(0)}%` : s === 'NA_META' ? `lucro de ${(regua.lucro * 100).toFixed(0)}% ou mais (margem de ${(meta * 100).toFixed(0)}%)` : 'sem custo ou sem preço')
+                : (s === 'CRITICO' ? `margem abaixo de ${(minimo * 100).toFixed(0)}%` : s === 'ABAIXO_DA_META' ? `entre ${(minimo * 100).toFixed(0)}% e ${(meta * 100).toFixed(0)}%` : s === 'NA_META' ? `${(meta * 100).toFixed(0)}% ou mais` : 'sem custo ou sem preço')}
             </div>
           </button>
         ))}
@@ -142,7 +147,7 @@ export default function AnalisePrecosPage() {
                 <td className="td-r font-semibold text-rdb-700">{brl(i.precoIdeal)}</td>
                 <td className="td-r text-xs">{i.ajusteParaMeta != null && i.ajusteParaMeta > 0.005 ? `+ ${brl(i.ajusteParaMeta)}` : '—'}</td>
                 <td className="td-r text-xs">{pct(i.descontoMaximo)}</td>
-                <td className="td text-xs">{oQueFazer(i, meta)}</td>
+                <td className="td text-xs">{oQueFazer(i, meta, regua?.lucro ?? null)}</td>
                 <td className="td">
                   <Link href={`/precificar?sku=${encodeURIComponent(i.sku)}`} className="inline-flex items-center gap-1 text-xs font-medium text-rdb-700 hover:text-rdb-800 whitespace-nowrap">
                     <Calculator size={11} /> abrir
