@@ -11,7 +11,7 @@ import {
 import type { ConfigCheio, ProdutoCheio, GastoFixo, AnuncioCheio } from '@/lib/precoCheioServidor'
 import { resultado, precoParaMargem, type ConfigMkt, type EntradaMkt } from '@/lib/precificacaoMkt'
 
-interface Dados { config: ConfigCheio; simples: number; produtos: ProdutoCheio[]; participacaoFarol: Record<CanalId, number> | null; semCusto: number; dre?: { lidoEm: string; inicio: string; fim: string; fixos: number; receita: number | null; publicidade: number | null } | null; anuncios?: AnuncioCheio[]; mlSemFull?: number; anunciosSemConta?: number; configMkt?: ConfigMkt }
+interface Dados { config: ConfigCheio; simples: number; produtos: ProdutoCheio[]; participacaoFarol: Record<CanalId, number> | null; semCusto: number; dre?: { lidoEm: string; inicio: string; fim: string; fixos: number; receita: number | null; publicidade: number | null; canais?: Record<CanalId, { receita: number; publicidade: number }> | null } | null; anuncios?: AnuncioCheio[]; mlSemFull?: number; anunciosSemConta?: number; configMkt?: ConfigMkt }
 /** Linha da tabela: produto da loja (preço por kg ou unidade) ou anúncio de marketplace (preço e custo do pacote). */
 type LinhaItem = ProdutoCheio & { chave: string; anuncio?: AnuncioCheio }
 type Aba = 'calculadora' | 'fixos' | 'variaveis' | 'simulacao'
@@ -239,12 +239,22 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
   const { n, cfg } = c
   // Conferência automática: compara a leitura diária do DRE com o retrato tirado quando os fixos foram salvos.
   // Só avisa se os fixos mudaram mais de 8% ou se o faturamento real ficou mais de 15% longe do esperado.
+  const anuncioReal = CANAIS_CHEIO.flatMap(x => {
+    const r = d.dre?.canais?.[x.id]
+    if (!r || !(r.receita > 0)) return []
+    const salvo = cfg.canais[x.id].anuncio || 0
+    return [{ id: x.id, nome: x.nome, real: r.publicidade / r.receita, salvo, gasto: r.publicidade, coberto: r.receita * salvo }]
+  })
+  const totalAds = anuncioReal.reduce((s, a) => ({ gasto: s.gasto + a.gasto, coberto: s.coberto + a.coberto }), { gasto: 0, coberto: 0 })
   const desvio = (() => {
     if (!d.dre) return null
     const rev = cfg.revisao
     const fx = rev && rev.fixosDre > 0 && Math.abs(d.dre.fixos - rev.fixosDre) / rev.fixosDre > 0.08 ? { antes: rev.fixosDre, agora: d.dre.fixos } : null
     const rc = cfg.faturamentoEsperado && d.dre.receita && Math.abs(d.dre.receita - cfg.faturamentoEsperado) / cfg.faturamentoEsperado > 0.15 ? { real: d.dre.receita, esperado: cfg.faturamentoEsperado } : null
-    return fx || rc ? { fixos: fx, receita: rc, em: rev ? new Date(rev.em).toLocaleDateString('pt-BR') : '' } : null
+    // anúncio: o gasto real de cada canal dividido pela venda do próprio canal, contra o % salvo.
+    // Avisa quando o real passa do salvo em mais de 1,5 ponto: é mídia sem cobertura no preço.
+    const ads = anuncioReal.filter(a => a.real - a.salvo > 0.015)
+    return fx || rc || ads.length ? { fixos: fx, receita: rc, ads, em: rev ? new Date(rev.em).toLocaleDateString('pt-BR') : '' } : null
   })()
   const naoFecha = n.pctFixos != null && markupMinimo(c.varCanal[canal], n.pctFixos, cfg.margem) == null
   const nAlertas = linhas.filter(l => l.alerta).length
@@ -289,7 +299,8 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
         <strong>Vale revisar os gastos fixos.</strong>{' '}
         {desvio.fixos && <>No DRE, a média dos gastos fixos (sem publicidade) passou de {brl(desvio.fixos.antes)} para {brl(desvio.fixos.agora)} por mês desde a sua última revisão, em {desvio.em}. </>}
         {desvio.receita && <>O faturamento real dos últimos 3 meses fechados foi de {brl(desvio.receita.real)} por mês, e a calculadora usa {brl(desvio.receita.esperado)}. </>}
-        A calculadora continua com o que você salvou. Para acertar, abra a aba Gastos fixos.
+        {desvio.ads.length > 0 && <>O anúncio real passou do percentual salvo em {desvio.ads.map(a => `${a.nome} (real ${pct(a.real)}, salvo ${pct(a.salvo)})`).join(', ')}: a diferença é mídia que o preço não está cobrindo. Acerte o percentual na aba Gastos variáveis por canal ou reduza a verba. </>}
+        {(desvio.fixos || desvio.receita) && <>A calculadora continua com o que você salvou. Para acertar, abra a aba Gastos fixos.</>}
       </Alert>}
       {n.faturamentoNecessario == null && <Alert type="error">Os gastos variáveis médios ({pct(c.vMedio)}) mais a margem desejada ({pct(cfg.margem, 0)}) passam de 100%: não existe faturamento que feche a conta. Revise os percentuais.</Alert>}
 
@@ -469,6 +480,15 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
                     ))}
                   </tr>
                 ))}
+                {anuncioReal.length > 0 && (
+                  <tr className="bg-rdb-50/60">
+                    <td className="td text-xs text-tinta-fraca">Anúncio real (gasto ÷ venda do próprio canal, últimos 3 meses fechados)</td>
+                    {CANAIS_CHEIO.map(x => {
+                      const a = anuncioReal.find(r => r.id === x.id)
+                      return <td key={x.id} className={`td-r text-xs font-semibold ${a && a.real - a.salvo > 0.015 ? 'text-perigo' : 'text-tinta-fraca'}`}>{a ? pct(a.real) : '—'}</td>
+                    })}
+                  </tr>
+                )}
                 <tr className="font-bold border-t border-rdb-200"><td className="td">Total de variáveis (%)</td>{CANAIS_CHEIO.map(x => <td key={x.id} className="td-r">{pct(c.varCanal[x.id])}</td>)}</tr>
                 <tr><td className="td">Participação no faturamento (90 dias)</td>{CANAIS_CHEIO.map(x => <td key={x.id} className="td-r text-tinta-fraca">{pct((c.part[x.id] || 0) / 100)}</td>)}</tr>
               </tbody>
@@ -485,6 +505,13 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
               salvar({ canais }, 'Gastos variáveis salvos. Todos os preços foram recalculados.')
             }}>Salvar variáveis</button>
           </div>
+          {anuncioReal.length > 0 && (
+            <p className={`text-xs ${totalAds.gasto > totalAds.coberto * 1.05 ? 'text-perigo font-semibold' : 'text-tinta-fraca'}`}>
+              Conferência do anúncio: com os percentuais salvos, o preço cobre {brl(totalAds.coberto)} de publicidade por mês; o gasto real no DRE foi de {brl(totalAds.gasto)} por mês.
+              {totalAds.gasto > totalAds.coberto * 1.05 ? ` Faltam ${brl(totalAds.gasto - totalAds.coberto)} por mês sem cobertura no preço.` : ' Está coberto.'}
+              {' '}A conferência é refeita sozinha todo dia; se o real passar do salvo, aparece um aviso no topo da tela.
+            </p>
+          )}
           <p className="text-xs text-tinta-fraca">A perda no fracionamento entra só aqui, como percentual, para não contar duas vezes. O custo variável por unidade (tarifa fixa do canal, embalagem do pedido) soma ao custo do produto na fórmula.</p>
         </div>
       )}

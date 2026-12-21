@@ -38,7 +38,28 @@ export async function lerFixosDoDre(): Promise<FixosDoDre> {
 // Uma vez por dia o servidor relê o DRE do Farol e guarda o resultado. A tela compara com o que
 // estava no DRE quando os gastos fixos foram salvos pela última vez e só avisa se a diferença for grande.
 const CHAVE_DRE = 'preco_cheio_dre'
-export interface DreGuardado extends FixosDoDre { lidoEm: string }
+/** Venda e publicidade de cada canal nos mesmos 3 meses fechados: o anúncio real é publicidade ÷ venda do próprio canal. */
+export type AnuncioReal = Record<CanalId, { receita: number; publicidade: number }>
+export interface DreGuardado extends FixosDoDre { lidoEm: string; canais?: AnuncioReal | null }
+
+/** De qual canal da calculadora é cada canal de venda do Farol. */
+const canalDoFarol = (c: { canal: string; plataforma: string | null }): CanalId => {
+  const p = (c.plataforma ?? '').toLowerCase()
+  return p.startsWith('ml') ? 'ml' : p === 'shopee' ? 'shopee' : p === 'tiktok' ? 'tiktok' : /online|site|nuvem/i.test(c.canal) ? 'online' : 'fisica'
+}
+async function anuncioReal(inicio: string, fim: string): Promise<AnuncioReal | null> {
+  try {
+    const r = await lerRentabilidade(inicio, fim)
+    const soma = Object.fromEntries(CANAIS_CHEIO.map(c => [c.id, { receita: 0, publicidade: 0 }])) as AnuncioReal
+    for (const c of r.canais) {
+      const id = canalDoFarol(c)
+      soma[id].receita += Number(c.receita) || 0
+      soma[id].publicidade += Math.abs(Number(c.publicidade) || 0)
+    }
+    for (const c of CANAIS_CHEIO) { soma[c.id].receita = Math.round(soma[c.id].receita / 3 * 100) / 100; soma[c.id].publicidade = Math.round(soma[c.id].publicidade / 3 * 100) / 100 }
+    return soma
+  } catch { return null }
+}
 /** Gastos fixos do DRE sem a publicidade. */
 export const fixosSemPublicidade = (d: FixosDoDre) => Math.round(d.linhas.reduce((s, l) => s + (l.ordem === DRE_PUBLICIDADE ? 0 : l.media_mes), 0) * 100) / 100
 
@@ -52,8 +73,9 @@ export async function atualizarDreGuardado(): Promise<DreGuardado | null> {
   if (relendo) return null
   relendo = true
   try {
-    const d: DreGuardado = { ...(await lerFixosDoDre()), lidoEm: new Date().toISOString() }
-    if (!d.linhas.length) return null
+    const fixos = await lerFixosDoDre()
+    if (!fixos.linhas.length) return null
+    const d: DreGuardado = { ...fixos, lidoEm: new Date().toISOString(), canais: await anuncioReal(fixos.inicio, fixos.fim) }
     const valor = JSON.stringify(d)
     await db.configuracao.upsert({ where: { chave: CHAVE_DRE }, update: { valor }, create: { chave: CHAVE_DRE, valor, descricao: 'Calculadora completa: última leitura do DRE do Farol (conferência automática)' } })
     return d
@@ -264,9 +286,7 @@ async function participacao90d(): Promise<Record<CanalId, number> | null> {
     const r = await lerRentabilidade(dia(ini), dia(fim))
     const soma: Record<CanalId, number> = { fisica: 0, online: 0, ml: 0, shopee: 0, tiktok: 0 }
     for (const c of r.canais) {
-      const p = (c.plataforma ?? '').toLowerCase()
-      const id: CanalId = p.startsWith('ml') ? 'ml' : p === 'shopee' ? 'shopee' : p === 'tiktok' ? 'tiktok' : /online|site|nuvem/i.test(c.canal) ? 'online' : 'fisica'
-      soma[id] += c.receita
+      soma[canalDoFarol(c)] += c.receita
     }
     const total = Object.values(soma).reduce((s, v) => s + v, 0)
     if (total <= 0) return null
@@ -292,7 +312,7 @@ export async function dadosDoNegocio() {
     config, simples: loja.imposto, produtos,
     participacaoFarol,
     // última leitura automática do DRE: gastos fixos sem publicidade e faturamento médio (para a conferência)
-    dre: dre ? { lidoEm: dre.lidoEm, inicio: dre.inicio, fim: dre.fim, fixos: fixosSemPublicidade(dre), receita: dre.receita_mes, publicidade: dre.linhas.find(l => l.ordem === DRE_PUBLICIDADE)?.media_mes ?? null } : null,
+    dre: dre ? { lidoEm: dre.lidoEm, inicio: dre.inicio, fim: dre.fim, fixos: fixosSemPublicidade(dre), receita: dre.receita_mes, publicidade: dre.linhas.find(l => l.ordem === DRE_PUBLICIDADE)?.media_mes ?? null, canais: dre.canais ?? null } : null,
     anuncios: proprios.anuncios, mlSemFull: proprios.mlSemFull, anunciosSemConta: proprios.semConta,
     // as taxas dos marketplaces são as mesmas da tela Precificar marketplaces
     configMkt: await lerConfigMkt(),
