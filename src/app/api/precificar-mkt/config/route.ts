@@ -1,19 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { salvarConfigMkt } from '@/lib/configMkt'
-import { lerConfigMktComRegua } from '@/lib/reguaCheia'
+import { lerConfigMkt, salvarConfigMkt } from '@/lib/configMkt'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
-  return NextResponse.json(await lerConfigMktComRegua())
+  return NextResponse.json(await lerConfigMkt())
 }
 
 export async function PUT(req: NextRequest) {
   const corpo = await req.json().catch(() => null)
   if (!corpo || typeof corpo !== 'object') return NextResponse.json({ error: 'Envie os parâmetros.' }, { status: 400 })
   try {
-    await salvarConfigMkt(corpo)
-    return NextResponse.json(await lerConfigMktComRegua())
+    return NextResponse.json(await salvarConfigMkt(corpo))
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 400 })
   }

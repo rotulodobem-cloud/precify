@@ -159,8 +159,8 @@ export default function ConfiguracoesPage() {
           texto="Mercado Livre, Shopee e TikTok: meta, mínimo, desconto da promoção, comissões e fretes."
           href="/precificar-marketplaces?parametros=1" botao="Ajustar marketplaces">
           {mkt && <>
-            <Valor rotulo="Margem ideal sem Ads (Mercado Livre)" valor={pct(mkt.regua?.meta.ml ?? mkt.meta)} destaque />
-            <Valor rotulo="Margem mínima sem Ads (Mercado Livre)" valor={pct(mkt.regua?.piso.ml ?? mkt.piso)} destaque />
+            <Valor rotulo="Margem ideal (meta)" valor={pct(mkt.meta)} destaque />
+            <Valor rotulo="Margem mínima" valor={pct(mkt.piso)} destaque />
             <Valor rotulo="Desconto da promoção (cadastro → venda)" valor={pct(mkt.descontoPromocao)} />
             <Valor rotulo="Comissão Mercado Livre" valor={pct(mkt.ml?.comissao)} />
             <Valor rotulo="Comissão Shopee" valor={pct(mkt.shopee?.comissao)} />

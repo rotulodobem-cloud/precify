@@ -7,7 +7,7 @@ import { Spinner, Alert } from '@/components/ui'
 import CampoComissao from '@/components/ui/CampoComissao'
 import { planoAfiliado, chaveComissao } from '@/lib/afiliado'
 import {
-  CONFIG_MKT_PADRAO, CAMPOS_CONFIG_MKT, resultado, precoParaMargem, precoCadastro, planoAds, metaDe, pisoDe, reservaDe, tetoAnuncioDe,
+  CONFIG_MKT_PADRAO, CAMPOS_CONFIG_MKT, resultado, precoParaMargem, precoCadastro, planoAds,
   lerCampo, gravarCampo, type ConfigMkt, type Canal, type Semaforo, type EntradaMkt,
 } from '@/lib/precificacaoMkt'
 
@@ -56,9 +56,8 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia, afi
   if (!entrada) {
     return <div className="card p-6 text-sm text-tinta-fraca text-center"><h2 className="section-title mb-2 text-tinta">{NOME[canal]}</h2>Informe o custo do item para calcular.</div>
   }
-  const metaCanal = metaDe(canal, cfg), pisoCanal = pisoDe(canal, cfg), teto = tetoAnuncioDe(canal, cfg)
-  const ideal = precoParaMargem(canal, metaCanal, entrada, cfg)
-  const piso = precoParaMargem(canal, pisoCanal, entrada, cfg)
+  const ideal = precoParaMargem(canal, cfg.meta, entrada, cfg)
+  const piso = precoParaMargem(canal, cfg.piso, entrada, cfg)
   const testando = precoTeste != null
   const preco = precoTeste ?? ideal.preco
   const r = preco != null ? resultado(canal, preco, entrada, cfg) : null
@@ -69,7 +68,7 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia, afi
   // só para comparar: o preço se a comissão fosse cobrada em TODAS as vendas
   const pctEmbutir = af ? (af.comissao && af.comissao > 0 ? af.comissao : af.aberta / 100) : 0
   const precoEmbutido = af && pctEmbutir > 0
-    ? precoParaMargem(canal, metaCanal, { ...entrada, adsML: pctEmbutir, adsShopee: pctEmbutir, adsTiktok: pctEmbutir }, cfg).preco : null
+    ? precoParaMargem(canal, cfg.meta, { ...entrada, adsML: pctEmbutir, adsShopee: pctEmbutir, adsTiktok: pctEmbutir }, cfg).preco : null
 
   return (
     <div className="card overflow-hidden">
@@ -79,7 +78,7 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia, afi
       </div>
 
       {!r || !ads ? (
-        <p className="p-6 text-sm text-perigo">Com essas taxas não existe preço que entregue a meta de {pct(metaCanal, 0)}: comissão, imposto e margem somam mais que o preço. Revise a meta em Parâmetros.</p>
+        <p className="p-6 text-sm text-perigo">Com essas taxas não existe preço que entregue a meta de {pct(cfg.meta, 0)}: comissão, imposto e margem somam mais que o preço. Revise a meta em Parâmetros.</p>
       ) : (
         <>
           <div className="p-4 space-y-2.5">
@@ -134,7 +133,7 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia, afi
                   <p className="text-[11px] text-tinta-fraca mt-1">Preencha "Vendas por dia que você espera" para ver a verba diária.</p>
                 )}
                 <p className="text-[11px] text-tinta-fraca mt-2 pt-2 border-t border-ok/20 leading-relaxed">
-                  <strong className="text-tinta">Por quê:</strong> sobram {pct(ads.sobra)} sem Ads − {pct(reservaDe(cfg), 0)} {cfg.regua ? 'que pagam os gastos fixos' : 'de lucro garantido'} = Ads até {pct(ads.adsMaximo)} do preço{cfg.regua ? ' sem dar prejuízo' : ''}{teto != null && teto > 0 && ads.adsMaximo > teto ? ` (o seu teto planejado para este canal é ${pct(teto, 0)}; o que passar disso sai do lucro)` : ''} → ROAS real de {dec(ads.roasReal ?? 0)}
+                  <strong className="text-tinta">Por quê:</strong> sobram {pct(ads.sobra)} sem Ads − {pct(cfg.reservaAds, 0)} de lucro garantido = Ads até {pct(ads.adsMaximo)} do preço → ROAS real de {dec(ads.roasReal ?? 0)}
                   {Math.abs(ads.fator - 1) > 1e-9
                     ? <> → ÷ {dec(ads.fator, 2)} ({canal === 'shopee' ? 'a Shopee' : canal === 'tiktok' ? 'o TikTok' : 'o Mercado Livre'} entrega ROAS ~{Math.round((1 - ads.fator) * 100)}% abaixo da meta) = <strong className="text-tinta">{dec(ads.metaConfigurar)}</strong></>
                     : <> (aqui a meta é igual ao ROAS real)</>}.
@@ -144,7 +143,7 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia, afi
               <Passo n={3} titulo="Ads: não anuncie este produto" tom="vermelho">
                 <div className="text-2xl font-bold font-titulo text-perigo leading-tight">Sem Ads</div>
                 <p className="text-xs text-tinta mt-1">
-                  Sobram {pct(ads.sobra)} sem Ads, abaixo do mínimo de {pct(pisoCanal, 0)}. Venda no orgânico{canal === 'shopee' ? ' ou monte um kit (a taxa fixa e a embalagem são cobradas uma vez só)' : ''}.
+                  Sobram {pct(ads.sobra)} sem Ads, abaixo do mínimo de {pct(cfg.piso, 0)}. Venda no orgânico{canal === 'shopee' ? ' ou monte um kit (a taxa fixa e a embalagem são cobradas uma vez só)' : ''}.
                 </p>
               </Passo>
             )}
@@ -190,16 +189,16 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia, afi
                   </div>
                 )}
                 {precoEmbutido != null && (
-                  <p className="text-[11px] text-tinta-fraca mt-2">Só para comparar: se {pct(pctEmbutir, 0)} de comissão fosse embutida em todas as vendas, o preço para manter {pct(metaCanal, 0)} de margem seria <strong className="text-tinta">{brl(precoEmbutido)}</strong>{ideal.preco != null && <> (hoje o recomendado é {brl(ideal.preco)})</>}. O Precify não faz isso: o preço segue sem afiliado.</p>
+                  <p className="text-[11px] text-tinta-fraca mt-2">Só para comparar: se {pct(pctEmbutir, 0)} de comissão fosse embutida em todas as vendas, o preço para manter {pct(cfg.meta, 0)} de margem seria <strong className="text-tinta">{brl(precoEmbutido)}</strong>{ideal.preco != null && <> (hoje o recomendado é {brl(ideal.preco)})</>}. O Precify não faz isso: o preço segue sem afiliado.</p>
                 )}
               </div>
             )}
 
             <div className="text-[11px] text-tinta-fraca px-1">
-              {testando && ideal.preco != null && <div>Preço recomendado (margem de {pct(metaCanal, 0)}): cadastrar <strong className="text-tinta">{brl(precoCadastro(ideal.preco, cfg))}</strong> → promocional <strong className="text-tinta">{brl(ideal.preco)}</strong>.</div>}
+              {testando && ideal.preco != null && <div>Preço recomendado (margem de {pct(cfg.meta, 0)}): cadastrar <strong className="text-tinta">{brl(precoCadastro(ideal.preco, cfg))}</strong> → promocional <strong className="text-tinta">{brl(ideal.preco)}</strong>.</div>}
               {piso.preco != null
-                ? <div>Não venda abaixo de <strong className="text-tinta">{brl(piso.preco)}</strong> no promocional (cadastro de {brl(precoCadastro(piso.preco, cfg))}): é o mínimo de {pct(pisoCanal, 0)}.</div>
-                : <div className="text-perigo">Não existe preço que entregue o mínimo de {pct(pisoCanal, 0)} com essas taxas.</div>}
+                ? <div>Não venda abaixo de <strong className="text-tinta">{brl(piso.preco)}</strong> no promocional (cadastro de {brl(precoCadastro(piso.preco, cfg))}): é o mínimo de {pct(cfg.piso, 0)}.</div>
+                : <div className="text-perigo">Não existe preço que entregue o mínimo de {pct(cfg.piso, 0)} com essas taxas.</div>}
             </div>
           </div>
 
@@ -400,14 +399,13 @@ function Conteudo() {
             <h2 className="section-title">Parâmetros dos marketplaces (valem para todos os produtos)</h2>
             <button onClick={() => setEditando(false)} className="text-tinta-fraca hover:text-tinta"><X size={16} /></button>
           </div>
-          {cfg.regua && <p className="text-xs text-tinta-fraca mb-3">A meta de margem, o mínimo e a sobra depois do Ads não são mais digitados aqui: vêm da Calculadora completa (gastos fixos, lucro desejado e anúncio de cada canal) e mudam sozinhos quando ela muda.</p>}
           {CAMPOS_CONFIG_MKT.map(g => (
             <div key={g.grupo} className="mb-3">
               <div className="text-xs font-semibold text-tinta mb-1.5">{g.grupo}</div>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                {g.campos.filter(c => !cfg.regua || (c.caminho !== 'meta' && c.caminho !== 'piso')).map(c => (
+                {g.campos.map(c => (
                   <div key={c.caminho}>
-                    <label className="lbl">{cfg.regua && c.caminho === 'reservaAds' ? 'Sobra mínima depois da comissão de afiliado' : c.rotulo}{c.tipo !== 'num' && ` (${c.tipo === 'pct' ? '%' : 'R$'})`}</label>
+                    <label className="lbl">{c.rotulo}{c.tipo !== 'num' && ` (${c.tipo === 'pct' ? '%' : 'R$'})`}</label>
                     <input className="inp" inputMode="decimal" value={form[c.caminho] ?? ''} onChange={e => setForm(p => ({ ...p, [c.caminho]: e.target.value }))} />
                   </div>
                 ))}
