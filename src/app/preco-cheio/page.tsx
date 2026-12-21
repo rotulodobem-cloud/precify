@@ -11,7 +11,7 @@ import {
 import type { ConfigCheio, ProdutoCheio, GastoFixo, AnuncioCheio } from '@/lib/precoCheioServidor'
 import { resultado, precoParaMargem, type ConfigMkt, type EntradaMkt } from '@/lib/precificacaoMkt'
 
-interface Dados { config: ConfigCheio; simples: number; produtos: ProdutoCheio[]; participacaoFarol: Record<CanalId, number> | null; semCusto: number; dre?: { lidoEm: string; inicio: string; fim: string; fixos: number; receita: number | null; publicidade: number | null; canais?: Record<CanalId, { receita: number; publicidade: number }> | null } | null; anuncios?: AnuncioCheio[]; mlSemFull?: number; anunciosSemConta?: number; configMkt?: ConfigMkt }
+interface Dados { config: ConfigCheio; simples: number; produtos: ProdutoCheio[]; participacaoFarol: Record<CanalId, number> | null; semCusto: number; dre?: { lidoEm: string; inicio: string; fim: string; fixos: number; receita: number | null; publicidade: number | null; canais?: Record<CanalId, { receita: number; publicidade: number }> | null; plano?: { inicio: string; fim: string; meses: number; canais: Record<CanalId, { receita: number; publicidade: number }> } | null } | null; anuncios?: AnuncioCheio[]; mlSemFull?: number; anunciosSemConta?: number; configMkt?: ConfigMkt }
 /** Linha da tabela: produto da loja (preço por kg ou unidade) ou anúncio de marketplace (preço e custo do pacote). */
 type LinhaItem = ProdutoCheio & { chave: string; anuncio?: AnuncioCheio }
 type Aba = 'calculadora' | 'fixos' | 'variaveis' | 'simulacao'
@@ -239,8 +239,10 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
   const { n, cfg } = c
   // Conferência automática: compara a leitura diária do DRE com o retrato tirado quando os fixos foram salvos.
   // Só avisa se os fixos mudaram mais de 8% ou se o faturamento real ficou mais de 15% longe do esperado.
+  const plano = d.dre?.plano ?? null
+  const mesAno = (s: string) => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' }).replace('. de ', '/').replace('.', '')
   const anuncioReal = CANAIS_CHEIO.flatMap(x => {
-    const r = d.dre?.canais?.[x.id]
+    const r = (plano?.canais ?? d.dre?.canais)?.[x.id]
     if (!r || !(r.receita > 0)) return []
     const salvo = cfg.canais[x.id].anuncio || 0
     return [{ id: x.id, nome: x.nome, real: r.publicidade / r.receita, salvo, gasto: r.publicidade, coberto: r.receita * salvo }]
@@ -250,10 +252,12 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
     if (!d.dre) return null
     const rev = cfg.revisao
     const fx = rev && rev.fixosDre > 0 && Math.abs(d.dre.fixos - rev.fixosDre) / rev.fixosDre > 0.08 ? { antes: rev.fixosDre, agora: d.dre.fixos } : null
-    const rc = cfg.faturamentoEsperado && d.dre.receita && Math.abs(d.dre.receita - cfg.faturamentoEsperado) / cfg.faturamentoEsperado > 0.15 ? { real: d.dre.receita, esperado: cfg.faturamentoEsperado } : null
+    // faturamento e anúncio são o plano de 2027: só comparam com meses fechados do plano
+    const fatPlano = plano ? CANAIS_CHEIO.reduce((s, x) => s + (plano.canais[x.id]?.receita ?? 0), 0) : 0
+    const rc = cfg.faturamentoEsperado && fatPlano > 0 && Math.abs(fatPlano - cfg.faturamentoEsperado) / cfg.faturamentoEsperado > 0.15 ? { real: fatPlano, esperado: cfg.faturamentoEsperado } : null
     // anúncio: o gasto real de cada canal dividido pela venda do próprio canal, contra o % salvo.
     // Avisa quando o real passa do salvo em mais de 1,5 ponto: é mídia sem cobertura no preço.
-    const ads = anuncioReal.filter(a => a.real - a.salvo > 0.015)
+    const ads = plano ? anuncioReal.filter(a => a.real - a.salvo > 0.015) : []
     return fx || rc || ads.length ? { fixos: fx, receita: rc, ads, em: rev ? new Date(rev.em).toLocaleDateString('pt-BR') : '' } : null
   })()
   const naoFecha = n.pctFixos != null && markupMinimo(c.varCanal[canal], n.pctFixos, cfg.margem) == null
@@ -298,7 +302,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
       {desvio && <Alert type="warning">
         <strong>Vale revisar os gastos fixos.</strong>{' '}
         {desvio.fixos && <>No DRE, a média dos gastos fixos (sem publicidade) passou de {brl(desvio.fixos.antes)} para {brl(desvio.fixos.agora)} por mês desde a sua última revisão, em {desvio.em}. </>}
-        {desvio.receita && <>O faturamento real dos últimos 3 meses fechados foi de {brl(desvio.receita.real)} por mês, e a calculadora usa {brl(desvio.receita.esperado)}. </>}
+        {desvio.receita && <>O faturamento real desde o início do plano foi de {brl(desvio.receita.real)} por mês, e a calculadora usa {brl(desvio.receita.esperado)}. </>}
         {desvio.ads.length > 0 && <>O anúncio real passou do percentual salvo em {desvio.ads.map(a => `${a.nome} (real ${pct(a.real)}, salvo ${pct(a.salvo)})`).join(', ')}: a diferença é mídia que o preço não está cobrindo. Acerte o percentual na aba Gastos variáveis por canal ou reduza a verba. </>}
         {(desvio.fixos || desvio.receita) && <>A calculadora continua com o que você salvou. Para acertar, abra a aba Gastos fixos.</>}
       </Alert>}
@@ -443,7 +447,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
             <input className="inp w-32 text-right" inputMode="decimal" value={fatTxt} onChange={e => setFatTxt(e.target.value)} />
             <span className="w-[15px]" />
           </div>
-          {d.dre && <p className="text-xs text-tinta-fraca">Conferência automática com o DRE (lida em {new Date(d.dre.lidoEm).toLocaleDateString('pt-BR')}): gastos fixos sem publicidade {brl(d.dre.fixos)} por mês{d.dre.receita ? <>, faturamento real {brl(d.dre.receita)} por mês</> : null}{d.dre.publicidade != null ? <>, publicidade {brl(d.dre.publicidade)} por mês</> : null}. A calculadora relê o DRE todo dia e avisa no topo da tela se esses números se afastarem do que está salvo; você não precisa lembrar de conferir.</p>}
+          {d.dre && <p className="text-xs text-tinta-fraca">Conferência automática com o DRE (lida em {new Date(d.dre.lidoEm).toLocaleDateString('pt-BR')}): gastos fixos sem publicidade {brl(d.dre.fixos)} por mês{d.dre.receita ? <>, faturamento {brl(d.dre.receita)} por mês</> : null}{d.dre.publicidade != null ? <>, publicidade {brl(d.dre.publicidade)} por mês</> : null}, na média dos últimos 3 meses fechados. A calculadora relê o DRE todo dia. O faturamento esperado e o anúncio são o plano de 2027 e só passam a ser comparados com o real quando janeiro de 2027 fechar; os gastos fixos avisam antes, se mudarem mais de 8%.</p>}
           <div className="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-rdb-100">
             <div className="flex gap-2">
               <button className="btn-ghost text-xs" onClick={() => setFixos(l => [...l, { nome: '', valor: '0,00' }])}><Plus size={13} /> Adicionar gasto</button>
@@ -482,10 +486,10 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
                 ))}
                 {anuncioReal.length > 0 && (
                   <tr className="bg-rdb-50/60">
-                    <td className="td text-xs text-tinta-fraca">Anúncio real (gasto ÷ venda do próprio canal, últimos 3 meses fechados)</td>
+                    <td className="td text-xs text-tinta-fraca">{plano ? `Anúncio real (gasto ÷ venda do próprio canal, ${mesAno(plano.inicio)} a ${mesAno(plano.fim)})` : 'Só referência, antes do plano de 2027: anúncio dos últimos 3 meses fechados'}</td>
                     {CANAIS_CHEIO.map(x => {
                       const a = anuncioReal.find(r => r.id === x.id)
-                      return <td key={x.id} className={`td-r text-xs font-semibold ${a && a.real - a.salvo > 0.015 ? 'text-perigo' : 'text-tinta-fraca'}`}>{a ? pct(a.real) : '—'}</td>
+                      return <td key={x.id} className={`td-r text-xs ${plano && a && a.real - a.salvo > 0.015 ? 'text-perigo font-semibold' : 'text-tinta-fraca'}`}>{a ? pct(a.real) : '—'}</td>
                     })}
                   </tr>
                 )}
@@ -505,7 +509,8 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
               salvar({ canais }, 'Gastos variáveis salvos. Todos os preços foram recalculados.')
             }}>Salvar variáveis</button>
           </div>
-          {anuncioReal.length > 0 && (
+          {!plano && <p className="text-xs text-tinta-fraca">Os percentuais de anúncio são o plano de 2027. A conferência com o gasto real começa sozinha quando janeiro de 2027 fechar; até lá, o histórico aparece só como referência e não gera aviso.</p>}
+          {plano && anuncioReal.length > 0 && (
             <p className={`text-xs ${totalAds.gasto > totalAds.coberto * 1.05 ? 'text-perigo font-semibold' : 'text-tinta-fraca'}`}>
               Conferência do anúncio: com os percentuais salvos, o preço cobre {brl(totalAds.coberto)} de publicidade por mês; o gasto real no DRE foi de {brl(totalAds.gasto)} por mês.
               {totalAds.gasto > totalAds.coberto * 1.05 ? ` Faltam ${brl(totalAds.gasto - totalAds.coberto)} por mês sem cobertura no preço.` : ' Está coberto.'}

@@ -40,14 +40,25 @@ export async function lerFixosDoDre(): Promise<FixosDoDre> {
 const CHAVE_DRE = 'preco_cheio_dre'
 /** Venda e publicidade de cada canal nos mesmos 3 meses fechados: o anúncio real é publicidade ÷ venda do próprio canal. */
 export type AnuncioReal = Record<CanalId, { receita: number; publicidade: number }>
-export interface DreGuardado extends FixosDoDre { lidoEm: string; canais?: AnuncioReal | null }
+/**
+ * Os percentuais de anúncio e o faturamento esperado são o plano de 2027 (teto de publicidade já fechado).
+ * Por isso a conferência só olha meses fechados a partir daqui: o que veio antes é só referência e não gera aviso.
+ */
+export const PLANO_DESDE = '2027-01-01'
+export interface DreGuardado extends FixosDoDre {
+  lidoEm: string
+  /** os 3 meses fechados, só referência */
+  canais?: AnuncioReal | null
+  /** meses fechados já dentro do plano (até 3): é com eles que a conferência compara */
+  plano?: { inicio: string; fim: string; meses: number; canais: AnuncioReal } | null
+}
 
 /** De qual canal da calculadora é cada canal de venda do Farol. */
 const canalDoFarol = (c: { canal: string; plataforma: string | null }): CanalId => {
   const p = (c.plataforma ?? '').toLowerCase()
   return p.startsWith('ml') ? 'ml' : p === 'shopee' ? 'shopee' : p === 'tiktok' ? 'tiktok' : /online|site|nuvem/i.test(c.canal) ? 'online' : 'fisica'
 }
-async function anuncioReal(inicio: string, fim: string): Promise<AnuncioReal | null> {
+async function anuncioReal(inicio: string, fim: string, meses = 3): Promise<AnuncioReal | null> {
   try {
     const r = await lerRentabilidade(inicio, fim)
     const soma = Object.fromEntries(CANAIS_CHEIO.map(c => [c.id, { receita: 0, publicidade: 0 }])) as AnuncioReal
@@ -56,7 +67,7 @@ async function anuncioReal(inicio: string, fim: string): Promise<AnuncioReal | n
       soma[id].receita += Number(c.receita) || 0
       soma[id].publicidade += Math.abs(Number(c.publicidade) || 0)
     }
-    for (const c of CANAIS_CHEIO) { soma[c.id].receita = Math.round(soma[c.id].receita / 3 * 100) / 100; soma[c.id].publicidade = Math.round(soma[c.id].publicidade / 3 * 100) / 100 }
+    for (const c of CANAIS_CHEIO) { soma[c.id].receita = Math.round(soma[c.id].receita / meses * 100) / 100; soma[c.id].publicidade = Math.round(soma[c.id].publicidade / meses * 100) / 100 }
     return soma
   } catch { return null }
 }
@@ -75,7 +86,14 @@ export async function atualizarDreGuardado(): Promise<DreGuardado | null> {
   try {
     const fixos = await lerFixosDoDre()
     if (!fixos.linhas.length) return null
-    const d: DreGuardado = { ...fixos, lidoEm: new Date().toISOString(), canais: await anuncioReal(fixos.inicio, fixos.fim) }
+    const d: DreGuardado = { ...fixos, lidoEm: new Date().toISOString(), canais: await anuncioReal(fixos.inicio, fixos.fim), plano: null }
+    // meses fechados que já são do plano
+    const ini = fixos.inicio > PLANO_DESDE ? fixos.inicio : PLANO_DESDE
+    if (ini <= fixos.fim) {
+      const meses = (Number(fixos.fim.slice(0, 4)) - Number(ini.slice(0, 4))) * 12 + Number(fixos.fim.slice(5, 7)) - Number(ini.slice(5, 7)) + 1
+      const canais = await anuncioReal(ini, fixos.fim, meses)
+      if (canais) d.plano = { inicio: ini, fim: fixos.fim, meses, canais }
+    }
     const valor = JSON.stringify(d)
     await db.configuracao.upsert({ where: { chave: CHAVE_DRE }, update: { valor }, create: { chave: CHAVE_DRE, valor, descricao: 'Calculadora completa: última leitura do DRE do Farol (conferência automática)' } })
     return d
@@ -312,7 +330,7 @@ export async function dadosDoNegocio() {
     config, simples: loja.imposto, produtos,
     participacaoFarol,
     // última leitura automática do DRE: gastos fixos sem publicidade e faturamento médio (para a conferência)
-    dre: dre ? { lidoEm: dre.lidoEm, inicio: dre.inicio, fim: dre.fim, fixos: fixosSemPublicidade(dre), receita: dre.receita_mes, publicidade: dre.linhas.find(l => l.ordem === DRE_PUBLICIDADE)?.media_mes ?? null, canais: dre.canais ?? null } : null,
+    dre: dre ? { lidoEm: dre.lidoEm, inicio: dre.inicio, fim: dre.fim, fixos: fixosSemPublicidade(dre), receita: dre.receita_mes, publicidade: dre.linhas.find(l => l.ordem === DRE_PUBLICIDADE)?.media_mes ?? null, canais: dre.canais ?? null, plano: dre.plano ?? null } : null,
     anuncios: proprios.anuncios, mlSemFull: proprios.mlSemFull, anunciosSemConta: proprios.semConta,
     // as taxas dos marketplaces são as mesmas da tela Precificar marketplaces
     configMkt: await lerConfigMkt(),
