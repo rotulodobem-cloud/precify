@@ -1,17 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { lerConfigMkt, salvarConfigMkt } from '@/lib/configMkt'
+import { roleFromCookie } from '@/lib/auth'
+import { lerEstruturaMkt } from '@/lib/reguaCheia'
+import type { ConfigMkt } from '@/lib/precificacaoMkt'
+
+/** A parte dos gastos fixos só vai para a dona da loja; o funcionário recebe a config sem ela. */
+async function comEstrutura(req: NextRequest, cfg: ConfigMkt): Promise<ConfigMkt> {
+  if (roleFromCookie(req.cookies.get('precify_auth')?.value) !== 'admin') return cfg
+  const estrutura = await lerEstruturaMkt()
+  return estrutura ? { ...cfg, estrutura } : cfg
+}
 
 export const dynamic = 'force-dynamic'
 
-export async function GET() {
-  return NextResponse.json(await lerConfigMkt())
+export async function GET(req: NextRequest) {
+  return NextResponse.json(await comEstrutura(req, await lerConfigMkt()))
 }
 
 export async function PUT(req: NextRequest) {
   const corpo = await req.json().catch(() => null)
   if (!corpo || typeof corpo !== 'object') return NextResponse.json({ error: 'Envie os parâmetros.' }, { status: 400 })
   try {
-    return NextResponse.json(await salvarConfigMkt(corpo))
+    return NextResponse.json(await comEstrutura(req, await salvarConfigMkt(corpo)))
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 400 })
   }

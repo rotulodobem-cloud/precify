@@ -17,6 +17,11 @@ export interface ConfigMkt {
   descontoPromocao: number
   /** sobra que precisa ficar depois do Ads, em pontos do preço (0.08 = 8 pontos) */
   reservaAds: number
+  /**
+   * Só informação, e só para a dona da loja: parte dos gastos fixos (% do faturamento) e teto de anúncio de cada
+   * canal, vindos da Calculadora completa. Serve para mostrar o lucro depois da estrutura; não muda preço nenhum.
+   */
+  estrutura?: { fixos: number; anuncio: { ml: number; shopee: number; tiktok: number } }
   ml: {
     comissao: number
     ads: number

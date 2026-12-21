@@ -102,6 +102,16 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia, afi
                 Sobram <strong className={COR_TXT[r.semaforo]}>{brl(r.margem)} ({pct(r.margemPct)})</strong> por venda, sem contar Ads.
                 {unidades > 1 && <> No kit de {unidades}, sai a {brl(r.preco / unidades)} por unidade.</>}
               </div>
+              {cfg.estrutura && (() => {
+                // só informação: o que fica depois do anúncio planejado e da parte dos gastos fixos
+                const ad = cfg.estrutura.anuncio[canal === 'shopee' ? 'shopee' : canal === 'tiktok' ? 'tiktok' : 'ml']
+                const lucro = r.margemPct - ad - cfg.estrutura.fixos
+                return (
+                  <div className={`text-[11px] mt-1.5 pt-1.5 border-t border-rdb-100 ${lucro < 0 ? 'text-perigo' : 'text-tinta'}`}>
+                    Depois {ad > 0 ? <>do anúncio ({pct(ad, 0)}) e </> : null}da estrutura ({pct(cfg.estrutura.fixos, 0)}): <strong>{lucro < 0 ? 'prejuízo' : 'lucro'} de {brl(Math.abs(lucro * r.preco))} ({pct(Math.abs(lucro))})</strong> por venda.
+                  </div>
+                )
+              })()}
             </Passo>
 
             {ads.cabe && ads.metaConfigurar != null ? (

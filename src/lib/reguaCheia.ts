@@ -44,3 +44,10 @@ export async function lerConfigLojaComRegua(forcar = false, canal: CanalLoja = '
   if (!r) return cfg
   return { ...cfg, minimo: r.fixos, atencao: r.fixos + r.lucro / 2, meta: r.fixos + r.lucro, fixos: r.fixos, lucro: r.lucro, anuncio: r.anuncio }
 }
+
+/** Parte dos gastos fixos e teto de anúncio dos marketplaces, para a linha "lucro depois da estrutura". */
+export async function lerEstruturaMkt(): Promise<{ fixos: number; anuncio: { ml: number; shopee: number; tiktok: number } } | null> {
+  const [r, cheio] = await Promise.all([lerRegua(), lerConfigCheio().catch(() => null)])
+  if (!r || !cheio) return null
+  return { fixos: r.fixos, anuncio: { ml: cheio.canais.ml.anuncio || 0, shopee: cheio.canais.shopee.anuncio || 0, tiktok: cheio.canais.tiktok.anuncio || 0 } }
+}
