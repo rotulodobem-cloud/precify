@@ -9,6 +9,8 @@ import { lerConfigLoja } from '@/lib/configLoja'
 import { dadosDoNegocio, lerConfigCheio } from '@/lib/precoCheioServidor'
 import { CANAIS_CHEIO, comFaturamentoEsperado, negocio, somaFixos, variavelDoCanal, variavelMedio, type CanalId } from '@/lib/precoCheio'
 import type { ConfigLoja } from '@/lib/precificacaoLoja'
+import { lerConfigMkt } from '@/lib/configMkt'
+import type { ConfigMkt } from '@/lib/precificacaoMkt'
 
 /** `anuncio` = % de anúncio do canal olhado (loja física ou site), que entra como taxa sobre o preço */
 export interface Regua { fixos: number; lucro: number; anuncio: number }
@@ -43,4 +45,16 @@ export async function lerConfigLojaComRegua(forcar = false, canal: CanalLoja = '
   const [cfg, r] = await Promise.all([lerConfigLoja(), lerRegua(forcar, canal)])
   if (!r) return cfg
   return { ...cfg, minimo: r.fixos, atencao: r.fixos + r.lucro / 2, meta: r.fixos + r.lucro, fixos: r.fixos, lucro: r.lucro, anuncio: r.anuncio }
+}
+
+/**
+ * Config dos marketplaces com a régua da Calculadora completa, já somada por canal.
+ * Vai só o resultado (meta, mínimo, reserva e teto de anúncio): a lista de gastos fixos não sai daqui.
+ */
+export async function lerConfigMktComRegua(): Promise<ConfigMkt> {
+  const [cfg, r, cheio] = await Promise.all([lerConfigMkt(), lerRegua(), lerConfigCheio().catch(() => null)])
+  if (!r || !cheio) return cfg
+  const anuncio = { ml: cheio.canais.ml.anuncio || 0, shopee: cheio.canais.shopee.anuncio || 0, tiktok: cheio.canais.tiktok.anuncio || 0 }
+  const soma = (extra: number) => ({ ml: r.fixos + extra + anuncio.ml, shopee: r.fixos + extra + anuncio.shopee, tiktok: r.fixos + extra + anuncio.tiktok })
+  return { ...cfg, regua: { meta: soma(r.lucro), piso: soma(0), anuncio, reserva: r.fixos } }
 }

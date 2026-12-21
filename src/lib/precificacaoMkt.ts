@@ -8,6 +8,14 @@
 // Todas as taxas incidem sobre o preço que o cliente paga (em promoção), e é
 // sobre ele que a margem é calculada.
 
+export type CanalRegua = 'ml' | 'shopee' | 'tiktok'
+const canalRegua = (canal: string): CanalRegua => (canal === 'shopee' ? 'shopee' : canal === 'tiktok' ? 'tiktok' : 'ml')
+/** Sobra sem Ads que o canal precisa dar: a meta, o mínimo e o que tem de sobrar depois do Ads. */
+export const metaDe = (canal: string, c: ConfigMkt) => c.regua?.meta[canalRegua(canal)] ?? c.meta
+export const pisoDe = (canal: string, c: ConfigMkt) => c.regua?.piso[canalRegua(canal)] ?? c.piso
+export const reservaDe = (c: ConfigMkt) => c.regua?.reserva ?? c.reservaAds
+export const tetoAnuncioDe = (canal: string, c: ConfigMkt) => c.regua?.anuncio[canalRegua(canal)] ?? null
+
 export interface ConfigMkt {
   imposto: number
   /** meta e piso de margem de contribuição nos marketplaces */
@@ -17,6 +25,12 @@ export interface ConfigMkt {
   descontoPromocao: number
   /** sobra que precisa ficar depois do Ads, em pontos do preço (0.08 = 8 pontos) */
   reservaAds: number
+  /**
+   * Régua da Calculadora completa, já somada por canal. Quando vem, substitui meta, piso e reserva digitados:
+   * meta = gastos fixos + lucro desejado + anúncio do canal; piso = gastos fixos + anúncio; reserva = gastos fixos.
+   * Não é gravada: o servidor calcula a cada leitura.
+   */
+  regua?: { meta: Record<CanalRegua, number>; piso: Record<CanalRegua, number>; anuncio: Record<CanalRegua, number>; reserva: number }
   ml: {
     comissao: number
     ads: number
@@ -228,10 +242,10 @@ const altaTiktok = (preco: number, c: ConfigMkt) => preco >= c.tiktok.faixaAlta
 const comissaoTiktok = (preco: number, c: ConfigMkt) => (altaTiktok(preco, c) ? c.tiktok.comissaoAlta : c.tiktok.comissaoBaixa)
 export const taxaFixaTiktok = (preco: number, c: ConfigMkt) => (altaTiktok(preco, c) ? c.tiktok.taxaFixaAlta : c.tiktok.taxaFixaBaixa)
 
-function semaforo(m: number, c: ConfigMkt): Semaforo {
+function semaforo(m: number, c: ConfigMkt, canal: string): Semaforo {
   // folga de arredondamento: o preço ideal entrega exatamente a meta e não pode cair para amarelo
   const eps = 1e-6
-  return m < c.piso - eps ? 'VERMELHO' : m < c.meta - eps ? 'AMARELO' : 'VERDE'
+  return m < pisoDe(canal, c) - eps ? 'VERMELHO' : m < metaDe(canal, c) - eps ? 'AMARELO' : 'VERDE'
 }
 
 /** O que sobra vendendo a `preco` (preço que o cliente paga). */
@@ -277,9 +291,9 @@ export function resultado(canal: Canal, preco: number, e: EntradaMkt, c: ConfigM
   const margemPct = preco > 0 ? margem / preco : 0
   const adsPct = preco > 0 ? (linhas.find(l => l.rotulo === 'Ads')?.valor ?? 0) / preco : 0
   const sobraAntesAds = margemPct + adsPct
-  const adsMaximo = Math.max(0, sobraAntesAds - c.reservaAds)
+  const adsMaximo = Math.max(0, sobraAntesAds - reservaDe(c))
   return {
-    preco, linhas, margem, margemPct, semaforo: semaforo(margemPct, c),
+    preco, linhas, margem, margemPct, semaforo: semaforo(margemPct, c, canal),
     adsPct, sobraAntesAds, adsMaximo, roasMinimo: adsMaximo > 1e-9 ? 1 / adsMaximo : null,
   }
 }
@@ -307,7 +321,7 @@ export interface PlanoAds {
 export function planoAds(canal: Canal, r: ResultadoMkt, c: ConfigMkt): PlanoAds {
   const fator = canal === 'ml' || canal === 'mlComum' ? c.ml.fatorRoas : canal === 'shopee' ? c.shopee.fatorRoas : c.tiktok.fatorRoas
   const sobra = r.sobraAntesAds
-  const cabe = sobra >= c.piso - 1e-6 && r.adsMaximo > 1e-9
+  const cabe = sobra >= pisoDe(canal, c) - 1e-6 && r.adsMaximo > 1e-9
   const roasReal = cabe ? 1 / r.adsMaximo : null
   return {
     cabe, sobra, adsMaximo: cabe ? r.adsMaximo : 0, roasReal,

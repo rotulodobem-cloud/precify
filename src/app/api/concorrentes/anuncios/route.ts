@@ -4,7 +4,7 @@
 //  GET ?id=   → histórico dia a dia de um anúncio
 import { NextRequest, NextResponse } from 'next/server'
 import db from '@/lib/db'
-import { lerConfigMkt } from '@/lib/configMkt'
+import { lerConfigMktComRegua } from '@/lib/reguaCheia'
 import { calcularSobra, carregarProdutos, type CanalConc, type Vinculo } from '@/lib/concorrentes'
 import { gramasDoTitulo, unidadesDoTitulo } from '@/lib/concorrentesTexto'
 
@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
     },
   })
   const [cfg, produtos] = await Promise.all([
-    lerConfigMkt(),
+    lerConfigMktComRegua(),
     carregarProdutos(anuncios.map(a => a.skuVinculo).filter((s): s is string => !!s)),
   ])
 

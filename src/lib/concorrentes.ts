@@ -205,7 +205,8 @@ export async function gravarBusca(canal: CanalConc, origem: 'busca' | 'anuncio',
 type AnuncioSalvo = { skuVinculo: string | null; gramasVinculo: number | null; unidadesVinculo: number | null; full: boolean | null }
 
 async function responder(canal: CanalConc, itens: ItemLido[], porCodigo: Map<string, AnuncioSalvo>, skuDaBusca: string | null, ehMeu: Set<string>): Promise<{ itens: RespostaItem[]; skuDaBusca: string | null }> {
-  const cfg = await lerConfigMkt()
+  // import tardio: a régua depende da calculadora completa, que por sua vez usa este arquivo
+  const cfg = await (await import('@/lib/reguaCheia')).lerConfigMktComRegua().catch(() => lerConfigMkt())
   const produtos = await carregarProdutos([...new Set([...porCodigo.values()].map(a => a.skuVinculo).concat(skuDaBusca).filter((s): s is string => !!s))])
   const resp = itens.map((i): RespostaItem => {
     const a = porCodigo.get(i.codigo)
