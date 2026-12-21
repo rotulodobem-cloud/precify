@@ -7,10 +7,12 @@
 // Só roda no servidor.
 import { lerConfigLoja } from '@/lib/configLoja'
 import { dadosDoNegocio, lerConfigCheio } from '@/lib/precoCheioServidor'
-import { CANAIS_CHEIO, negocio, variavelDoCanal, variavelMedio, type CanalId } from '@/lib/precoCheio'
+import { CANAIS_CHEIO, comFaturamentoEsperado, negocio, somaFixos, variavelDoCanal, variavelMedio, type CanalId } from '@/lib/precoCheio'
 import type { ConfigLoja } from '@/lib/precificacaoLoja'
 
-export interface Regua { fixos: number; lucro: number }
+/** `anuncio` = % de anúncio do canal olhado (loja física ou site), que entra como taxa sobre o preço */
+export interface Regua { fixos: number; lucro: number; anuncio: number }
+export type CanalLoja = 'fisica' | 'online'
 /** Config da loja com as linhas de corte da Calculadora completa. `fixos` e `lucro` só vêm quando a régua foi calculada. */
 export type ConfigLojaRegua = ConfigLoja & Partial<Regua>
 
@@ -19,7 +21,7 @@ export type ConfigLojaRegua = ConfigLoja & Partial<Regua>
 const VALIDADE_MS = 10 * 60 * 1000
 let base: { em: number; custoTotal: number; simples: number; participacao: Record<CanalId, number> | null } | null = null
 
-export async function lerRegua(forcar = false): Promise<Regua | null> {
+export async function lerRegua(forcar = false, canal: CanalLoja = 'fisica'): Promise<Regua | null> {
   try {
     if (forcar || !base || Date.now() - base.em > VALIDADE_MS) {
       const d = await dadosDoNegocio()
@@ -28,18 +30,17 @@ export async function lerRegua(forcar = false): Promise<Regua | null> {
     const cfg = await lerConfigCheio()
     const varCanal = Object.fromEntries(CANAIS_CHEIO.map(c => [c.id, variavelDoCanal(cfg.canais[c.id], base!.simples)])) as Record<CanalId, number>
     const part = cfg.participacaoManual ?? base.participacao ?? { fisica: 50, online: 15, ml: 20, shopee: 14, tiktok: 1 }
-    const totalFixos = cfg.fixos.reduce((s, f) => s + f.valor, 0)
-    const n = negocio([{ custo: base.custoTotal, qtdMes: 1 }], totalFixos, variavelMedio(varCanal, part), cfg.margem)
+    const n = comFaturamentoEsperado(negocio([{ custo: base.custoTotal, qtdMes: 1 }], somaFixos(cfg.fixos), variavelMedio(varCanal, part), cfg.margem), cfg.faturamentoEsperado)
     if (n.pctFixos == null || !(n.pctFixos > 0) || n.pctFixos + cfg.margem >= 0.85) return null
-    return { fixos: n.pctFixos, lucro: cfg.margem }
+    return { fixos: n.pctFixos, lucro: cfg.margem, anuncio: cfg.canais[canal].anuncio || 0 }
   } catch {
     return null
   }
 }
 
 /** Sem a régua (Farol fora do ar, conta que não fecha) valem os percentuais antigos dos parâmetros. */
-export async function lerConfigLojaComRegua(forcar = false): Promise<ConfigLojaRegua> {
-  const [cfg, r] = await Promise.all([lerConfigLoja(), lerRegua(forcar)])
+export async function lerConfigLojaComRegua(forcar = false, canal: CanalLoja = 'fisica'): Promise<ConfigLojaRegua> {
+  const [cfg, r] = await Promise.all([lerConfigLoja(), lerRegua(forcar, canal)])
   if (!r) return cfg
-  return { ...cfg, minimo: r.fixos, atencao: r.fixos + r.lucro / 2, meta: r.fixos + r.lucro, fixos: r.fixos, lucro: r.lucro }
+  return { ...cfg, minimo: r.fixos, atencao: r.fixos + r.lucro / 2, meta: r.fixos + r.lucro, fixos: r.fixos, lucro: r.lucro, anuncio: r.anuncio }
 }

@@ -1,5 +1,6 @@
 'use client'
 import type { ConfigLojaRegua } from '@/lib/reguaCheia'
+import { SeletorCanalLoja, type CanalLoja } from '@/components/ui/CanalLoja'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Search, RefreshCw, Copy, Check, Download, Calculator } from 'lucide-react'
@@ -24,6 +25,7 @@ export default function PromocoesPage() {
   const [giro, setGiro] = useState<Map<string, ItemGiro>>(new Map())
   const [config, setConfig] = useState<ConfigLojaRegua>(CONFIG_LOJA_PADRAO)
   const [aviso, setAviso] = useState<string | null>(null)
+  const [canal, setCanal] = useState<CanalLoja>('fisica')
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState('')
 
@@ -41,7 +43,7 @@ export default function PromocoesPage() {
     setLoading(true); setErro('')
     try {
       const q = atualizar ? '?atualizar=1' : ''
-      const [rp, rg] = await Promise.all([fetch(`/api/precificar${q}`), fetch(`/api/compras/sugestao${q}`)])
+      const [rp, rg] = await Promise.all([fetch(`/api/precificar?canal=${canal}${atualizar ? '&atualizar=1' : ''}`), fetch(`/api/compras/sugestao${q}`)])
       if (!rp.ok) throw new Error()
       const dp = await rp.json()
       setPrecos(dp.itens); setConfig(dp.config); setAviso(dp.avisoFarol)
@@ -50,7 +52,7 @@ export default function PromocoesPage() {
       setGiro(new Map((dg.itens as ItemGiro[]).map(i => [i.sku, i])))
     } catch { setErro('Não foi possível carregar os produtos. Tente de novo.') }
     finally { setLoading(false) }
-  }, [])
+  }, [canal])
   useEffect(() => { carregar() }, [carregar])
 
   const margemPiso = config[piso]
@@ -134,6 +136,7 @@ export default function PromocoesPage() {
         </div>
         <button onClick={() => carregar(true)} className="btn-ghost text-xs" disabled={loading}>{loading ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar</button>
       </div>
+      <SeletorCanalLoja canal={canal} onChange={setCanal} anuncio={config.anuncio} />
 
       {erro && <Alert type="error">{erro}</Alert>}
       {aviso && <Alert type="warning">{aviso} Sem ela não há preço atual do Bling, e a lista fica vazia.</Alert>}

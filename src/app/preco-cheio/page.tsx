@@ -5,13 +5,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RefreshCw, Plus, Trash2, Search, Star, Lock } from 'lucide-react'
 import { Spinner, Alert } from '@/components/ui'
 import {
-  CANAIS_CHEIO, CAMPOS_VARIAVEIS, negocio, precoCheio, markupMinimo, simular, alertaDoPreco, miniDre, variavelMedio, variavelDoCanal,
+  CANAIS_CHEIO, CAMPOS_VARIAVEIS, negocio, precoCheio, markupMinimo, simular, alertaDoPreco, miniDre, variavelMedio, variavelDoCanal, somaFixos, comFaturamentoEsperado, DRE_PUBLICIDADE,
   type CanalId, type VariaveisCanal,
 } from '@/lib/precoCheio'
 import type { ConfigCheio, ProdutoCheio, GastoFixo, AnuncioCheio } from '@/lib/precoCheioServidor'
 import { resultado, precoParaMargem, type ConfigMkt, type EntradaMkt } from '@/lib/precificacaoMkt'
 
-interface Dados { config: ConfigCheio; simples: number; produtos: ProdutoCheio[]; participacaoFarol: Record<CanalId, number> | null; semCusto: number; anuncios?: AnuncioCheio[]; mlSemFull?: number; anunciosSemConta?: number; configMkt?: ConfigMkt }
+interface Dados { config: ConfigCheio; simples: number; produtos: ProdutoCheio[]; participacaoFarol: Record<CanalId, number> | null; semCusto: number; dre?: { lidoEm: string; inicio: string; fim: string; fixos: number; receita: number | null; publicidade: number | null } | null; anuncios?: AnuncioCheio[]; mlSemFull?: number; anunciosSemConta?: number; configMkt?: ConfigMkt }
 /** Linha da tabela: produto da loja (preço por kg ou unidade) ou anúncio de marketplace (preço e custo do pacote). */
 type LinhaItem = ProdutoCheio & { chave: string; anuncio?: AnuncioCheio }
 type Aba = 'calculadora' | 'fixos' | 'variaveis' | 'simulacao'
@@ -98,6 +98,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
   // rascunhos de edição
   const [fixos, setFixos] = useState<{ nome: string; valor: string; dre?: number }[]>([])
   const [puxando, setPuxando] = useState(false)
+  const [fatTxt, setFatTxt] = useState('')
   const [vars, setVars] = useState<Record<string, string>>({})
   const [margemTxt, setMargemTxt] = useState('20')
   // simulação
@@ -109,6 +110,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
     setD(dados)
     setFixos(dados.config.fixos.map(f => ({ nome: f.nome, valor: f.valor.toFixed(2).replace('.', ','), dre: f.dre })))
     setMargemTxt(String(+(dados.config.margem * 100).toFixed(2)).replace('.', ','))
+    setFatTxt(dados.config.faturamentoEsperado ? dados.config.faturamentoEsperado.toFixed(2).replace('.', ',') : '')
     setVars(Object.fromEntries(CANAIS_CHEIO.flatMap(c => CAMPOS_VARIAVEIS.map(f => {
       const v = dados.config.canais[c.id][f.chave]
       return [`${c.id}.${f.chave}`, String(f.tipo === 'pct' ? +(v * 100).toFixed(4) : v).replace('.', ',')]
@@ -144,8 +146,9 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
     const varCanal = Object.fromEntries(CANAIS_CHEIO.map(x => [x.id, variavelDoCanal(cfg.canais[x.id], d.simples)])) as Record<CanalId, number>
     const part = cfg.participacaoManual ?? d.participacaoFarol ?? { fisica: 50, online: 15, ml: 20, shopee: 14, tiktok: 1 }
     const vMedio = variavelMedio(varCanal, part)
-    const totalFixos = cfg.fixos.reduce((s, f) => s + f.valor, 0)
-    const n = negocio(d.produtos, totalFixos, vMedio, cfg.margem)
+    // a publicidade não entra nos fixos: o anúncio é um % por canal, dentro dos variáveis
+    const totalFixos = somaFixos(cfg.fixos)
+    const n = comFaturamentoEsperado(negocio(d.produtos, totalFixos, vMedio, cfg.margem), cfg.faturamentoEsperado)
     return { cfg, varCanal, part, vMedio, totalFixos, n, dre: miniDre(n) }
   }, [d])
 
@@ -161,12 +164,13 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
       : d.produtos.map(p => ({ ...p, chave: p.sku }))
     return itens.map(p => {
       // Anúncio de marketplace: mesmas taxas da tela Precificar marketplaces (envio do Full por peso e
-      // preço, taxa fixa da Shopee por faixa), sem Ads. O lucro é a sobra menos a parte dos fixos.
+      // preço, taxa fixa da Shopee por faixa). O anúncio é o % do canal; o lucro é a sobra menos a parte dos fixos.
       if (p.anuncio && d.configMkt) {
         const e: EntradaMkt = { custo: p.custo, pesoKg: p.anuncio.pesoKg, adsML: 0, adsShopee: 0, adsTiktok: 0, entregaShopee: 'media' }
         const r = resultado(p.anuncio.canal, p.anuncio.preco, e, d.configMkt)
-        const sA = { mcValor: r.margem, mcPct: r.margemPct, lucroPct: r.margemPct - pf, markup: p.custo > 0 ? p.anuncio.preco / p.custo : null }
-        const calcA = pf + c.cfg.margem < 0.95 ? precoParaMargem(p.anuncio.canal, pf + c.cfg.margem, e, d.configMkt).preco : null
+        const ad = c.cfg.canais[canal].anuncio || 0
+        const sA = { mcValor: r.margem - p.anuncio.preco * ad, mcPct: r.margemPct - ad, lucroPct: r.margemPct - ad - pf, markup: p.custo > 0 ? p.anuncio.preco / p.custo : null }
+        const calcA = pf + c.cfg.margem + ad < 0.95 ? precoParaMargem(p.anuncio.canal, pf + c.cfg.margem + ad, e, d.configMkt).preco : null
         const alertaA = sA.mcValor < 0 ? 'contribuicao_negativa' as const : sA.markup != null && sA.markup < 2 ? 'markup_baixo' as const : sA.lucroPct < c.cfg.margem - 1e-9 ? 'abaixo_da_meta' as const : null
         return { p, calc: calcA, s: sA, mercado: null, sMercado: null, estrategico: false, alerta: alertaA }
       }
@@ -233,8 +237,18 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
   if (loading && !d) return <div className="flex items-center gap-2 text-sm text-tinta-fraca"><Spinner size={14} /> Montando a calculadora…</div>
   if (!d || !c) return <Alert type="error">{erro || 'Não foi possível carregar.'}</Alert>
   const { n, cfg } = c
+  // Conferência automática: compara a leitura diária do DRE com o retrato tirado quando os fixos foram salvos.
+  // Só avisa se os fixos mudaram mais de 8% ou se o faturamento real ficou mais de 15% longe do esperado.
+  const desvio = (() => {
+    if (!d.dre) return null
+    const rev = cfg.revisao
+    const fx = rev && rev.fixosDre > 0 && Math.abs(d.dre.fixos - rev.fixosDre) / rev.fixosDre > 0.08 ? { antes: rev.fixosDre, agora: d.dre.fixos } : null
+    const rc = cfg.faturamentoEsperado && d.dre.receita && Math.abs(d.dre.receita - cfg.faturamentoEsperado) / cfg.faturamentoEsperado > 0.15 ? { real: d.dre.receita, esperado: cfg.faturamentoEsperado } : null
+    return fx || rc ? { fixos: fx, receita: rc, em: rev ? new Date(rev.em).toLocaleDateString('pt-BR') : '' } : null
+  })()
   const naoFecha = n.pctFixos != null && markupMinimo(c.varCanal[canal], n.pctFixos, cfg.margem) == null
   const nAlertas = linhas.filter(l => l.alerta).length
+  const totalRascunho = fixos.reduce((s, f) => s + (f.dre === DRE_PUBLICIDADE ? 0 : num(f.valor) ?? 0), 0)
   const prodSim = d.produtos.find(p => p.sku === simSku) ?? null
   const simRes = prodSim && n.pctFixos != null && num(simPreco) ? simular(num(simPreco)!, prodSim.custo, cfg.canais[canal].custoUn, c.varCanal[canal], n.pctFixos) : null
   const simCalc = prodSim && n.pctFixos != null ? precoCheio(prodSim.custo, cfg.canais[canal].custoUn, c.varCanal[canal], n.pctFixos, cfg.margem) : null
@@ -271,6 +285,12 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
       {erro && <Alert type="error">{erro}</Alert>}
       {ok && <Alert type="success">{ok}</Alert>}
       {!cfg.participacaoManual && !d.participacaoFarol && <Alert type="warning">O Farol não respondeu agora com a participação de cada canal no faturamento. A conta está usando uma divisão aproximada (loja física 50%, online 15%, Mercado Livre 20%, Shopee 14%, TikTok 1%), então o percentual de fixos pode variar um pouco. Clique em Atualizar daqui a alguns minutos.</Alert>}
+      {desvio && <Alert type="warning">
+        <strong>Vale revisar os gastos fixos.</strong>{' '}
+        {desvio.fixos && <>No DRE, a média dos gastos fixos (sem publicidade) passou de {brl(desvio.fixos.antes)} para {brl(desvio.fixos.agora)} por mês desde a sua última revisão, em {desvio.em}. </>}
+        {desvio.receita && <>O faturamento real dos últimos 3 meses fechados foi de {brl(desvio.receita.real)} por mês, e a calculadora usa {brl(desvio.receita.esperado)}. </>}
+        A calculadora continua com o que você salvou. Para acertar, abra a aba Gastos fixos.
+      </Alert>}
       {n.faturamentoNecessario == null && <Alert type="error">Os gastos variáveis médios ({pct(c.vMedio)}) mais a margem desejada ({pct(cfg.margem, 0)}) passam de 100%: não existe faturamento que feche a conta. Revise os percentuais.</Alert>}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -282,7 +302,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
         <div className="card p-4">
           <div className="text-xs text-tinta-fraca">Gastos fixos por mês</div>
           <div className="text-2xl font-bold font-titulo tabular-nums">{brl(c.totalFixos)}</div>
-          <div className="text-[11px] text-tinta-fraca mt-0.5">{pct(n.pctFixos)} do faturamento necessário</div>
+          <div className="text-[11px] text-tinta-fraca mt-0.5">{pct(n.pctFixos)} {cfg.faturamentoEsperado ? `do faturamento esperado (${brl(cfg.faturamentoEsperado)})` : 'do faturamento necessário'}</div>
         </div>
         <div className="card p-4">
           <div className="text-xs text-tinta-fraca">Faturamento necessário por mês</div>
@@ -364,7 +384,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
         <p className="text-xs text-tinta-fraca">
           {canal === 'fisica' || canal === 'online'
             ? <>{d.produtos.length} produtos com venda nos últimos 90 dias e custo cadastrado{d.semCusto > 0 ? ` (${d.semCusto} com venda ficaram de fora por falta de custo)` : ''}. Os kits não aparecem: a venda deles já conta nos componentes.</>
-            : <>{linhas.length} anúncios. As taxas são as da tela Precificar marketplaces, sem Ads; o lucro é a sobra menos a parte dos gastos fixos.{canal === 'ml' && (d.mlSemFull ?? 0) > 0 ? ` ${d.mlSemFull} anúncios sem Full ficaram de fora desta aba.` : ''}{(d.anunciosSemConta ?? 0) > 0 ? ` ${d.anunciosSemConta} anúncios não entraram por falta de cadastro, custo ou gramatura.` : ''} Quando o preço para a meta aparece como "não fecha", nenhum preço paga os fixos e ainda dá a margem nesse canal: decida pela contribuição.</>}{' '}
+            : <>{linhas.length} anúncios. As taxas são as da tela Precificar marketplaces, mais o anúncio de {pct(cfg.canais[canal].anuncio || 0)} deste canal; o lucro é a sobra menos a parte dos gastos fixos.{canal === 'ml' && (d.mlSemFull ?? 0) > 0 ? ` ${d.mlSemFull} anúncios sem Full ficaram de fora desta aba.` : ''}{(d.anunciosSemConta ?? 0) > 0 ? ` ${d.anunciosSemConta} anúncios não entraram por falta de cadastro, custo ou gramatura.` : ''} Quando o preço para a meta aparece como "não fecha", nenhum preço paga os fixos e ainda dá a margem nesse canal: decida pela contribuição.</>}{' '}
           Produto com margem de contribuição positiva ajuda a pagar a estrutura, mesmo abaixo da meta: não corte só por isso.
         </p>
 
@@ -396,28 +416,38 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
       {/* ── GASTOS FIXOS ── */}
       {aba === 'fixos' && (
         <div className="card p-4 space-y-3 max-w-3xl">
-          <p className="text-sm text-tinta-fraca">Valor por mês de cada gasto fixo (use a média dos últimos 3 meses do DRE). Entram pró-labore, salários e encargos, provisões de 13º e férias, aluguel, contador, sistemas, internet, energia, água e publicidade. Investimentos (computador, móveis, veículo) não entram. Um valor negativo funciona como ajuste, para descontar algo que o DRE ainda não mostra.</p>
+          <p className="text-sm text-tinta-fraca">Valor por mês de cada gasto fixo (use a média dos últimos 3 meses do DRE). Entram pró-labore, salários e encargos, provisões de 13º e férias, aluguel, contador, sistemas, internet, energia e água. A publicidade aparece só como informação e fica fora da soma: o anúncio entra como percentual de cada canal, na aba Gastos variáveis. Investimentos (computador, móveis, veículo) não entram. Um valor negativo funciona como ajuste, para descontar algo que o DRE ainda não mostra.</p>
           {fixos.map((f, i) => (
-            <div key={i} className="flex items-center gap-2">
+            <div key={i} className={`flex items-center gap-2 ${f.dre === DRE_PUBLICIDADE ? 'opacity-60' : ''}`}>
+              {f.dre === DRE_PUBLICIDADE && <span className="text-[10px] font-bold bg-rdb-100 text-tinta-fraca rounded px-1.5 py-0.5 whitespace-nowrap">fora da soma</span>}
               <input className="inp flex-1" value={f.nome} placeholder="Nome do gasto" onChange={e => setFixos(l => l.map((x, k) => (k === i ? { ...x, nome: e.target.value } : x)))} />
               <span className="text-sm text-tinta-fraca">R$</span>
               <input className="inp w-32 text-right" inputMode="decimal" value={f.valor} onChange={e => setFixos(l => l.map((x, k) => (k === i ? { ...x, valor: e.target.value } : x)))} />
               <button onClick={() => setFixos(l => l.filter((_, k) => k !== i))} className="text-tinta-fraca hover:text-perigo" title="Remover"><Trash2 size={15} /></button>
             </div>
           ))}
+          <div className="flex items-center gap-2 pt-3 border-t border-rdb-100">
+            <label className="text-sm flex-1"><strong>Faturamento esperado por mês</strong><span className="block text-xs text-tinta-fraca">O percentual de custo fixo é o total acima dividido por este valor. Deixe em branco para a calculadora usar o faturamento necessário.</span></label>
+            <span className="text-sm text-tinta-fraca">R$</span>
+            <input className="inp w-32 text-right" inputMode="decimal" value={fatTxt} onChange={e => setFatTxt(e.target.value)} />
+            <span className="w-[15px]" />
+          </div>
+          {d.dre && <p className="text-xs text-tinta-fraca">Conferência automática com o DRE (lida em {new Date(d.dre.lidoEm).toLocaleDateString('pt-BR')}): gastos fixos sem publicidade {brl(d.dre.fixos)} por mês{d.dre.receita ? <>, faturamento real {brl(d.dre.receita)} por mês</> : null}{d.dre.publicidade != null ? <>, publicidade {brl(d.dre.publicidade)} por mês</> : null}. A calculadora relê o DRE todo dia e avisa no topo da tela se esses números se afastarem do que está salvo; você não precisa lembrar de conferir.</p>}
           <div className="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-rdb-100">
             <div className="flex gap-2">
               <button className="btn-ghost text-xs" onClick={() => setFixos(l => [...l, { nome: '', valor: '0,00' }])}><Plus size={13} /> Adicionar gasto</button>
               <button className="btn-ghost text-xs" onClick={atualizarPeloDre} disabled={puxando} title="Traz do DRE do Farol a média dos últimos 3 meses fechados">{puxando ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar pelo DRE</button>
             </div>
-            <div className="text-sm">Total: <strong className="text-lg">{brl(fixos.reduce((s, f) => s + (num(f.valor) ?? 0), 0))}</strong> por mês</div>
+            <div className="text-sm">Total: <strong className="text-lg">{brl(totalRascunho)}</strong> por mês{num(fatTxt) ? <> · <strong>{pct(totalRascunho / num(fatTxt)!)}</strong> de custo fixo</> : null}</div>
             <button className="btn-primary" onClick={() => {
               const lista: GastoFixo[] = []
               for (const f of fixos) { if (!f.nome.trim()) continue; const v = num(f.valor); if (v == null) { setErro(`Valor inválido em "${f.nome}".`); return } lista.push(f.dre ? { nome: f.nome.trim(), valor: v, dre: f.dre } : { nome: f.nome.trim(), valor: v }) }
-              salvar({ fixos: lista }, 'Gastos fixos salvos. Todos os preços foram recalculados.')
+              const fat = fatTxt.trim() ? num(fatTxt) : null
+              if (fatTxt.trim() && (fat == null || fat < 1000)) { setErro('Faturamento esperado inválido.'); return }
+              salvar({ fixos: lista, faturamentoEsperado: fat }, 'Gastos fixos salvos. Todos os preços foram recalculados.')
             }}>Salvar gastos fixos</button>
           </div>
-          <p className="text-xs text-tinta-fraca">&quot;Atualizar pelo DRE&quot; troca só as quatro linhas que vêm do DRE do Farol (lojas e canais, compartilhados, publicidade e sem classificação) pela média dos últimos 3 meses fechados. As linhas que você criou, como as provisões, ficam como estão. Nada muda nos preços até você salvar.</p>
+          <p className="text-xs text-tinta-fraca">&quot;Atualizar pelo DRE&quot; troca só as quatro linhas que vêm do DRE do Farol (lojas e canais, compartilhados, publicidade e sem classificação) pela média dos últimos 3 meses fechados. As linhas que você criou, como as provisões e os ajustes, ficam como estão. Nada muda nos preços até você salvar.</p>
         </div>
       )}
 

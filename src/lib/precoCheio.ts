@@ -12,12 +12,15 @@ export const CANAIS_CHEIO: { id: CanalId; nome: string }[] = [
 /** Gastos variáveis de um canal: só percentuais do preço, mais um custo em R$ por unidade vendida. */
 export interface VariaveisCanal {
   pagamento: number; comissao: number; frete: number; perda: number; vendedor: number
+  /** anúncio (Ads) do canal, como % do preço de venda */
+  anuncio: number
   /** R$ por unidade (tarifa fixa do canal, embalagem do pedido); soma ao custo na fórmula */
   custoUn: number
 }
 export const CAMPOS_VARIAVEIS: { chave: keyof VariaveisCanal; rotulo: string; tipo: 'pct' | 'reais' }[] = [
   { chave: 'pagamento', rotulo: 'Taxa de meio de pagamento', tipo: 'pct' },
   { chave: 'comissao', rotulo: 'Comissão e taxas do canal', tipo: 'pct' },
+  { chave: 'anuncio', rotulo: 'Anúncio', tipo: 'pct' },
   { chave: 'frete', rotulo: 'Frete subsidiado pela loja', tipo: 'pct' },
   { chave: 'perda', rotulo: 'Perda no fracionamento', tipo: 'pct' },
   { chave: 'vendedor', rotulo: 'Comissão de vendedor', tipo: 'pct' },
@@ -25,7 +28,7 @@ export const CAMPOS_VARIAVEIS: { chave: keyof VariaveisCanal; rotulo: string; ti
 ]
 
 /** Soma dos percentuais variáveis de um canal, já com o Simples. */
-export const variavelDoCanal = (v: VariaveisCanal, simples: number) => simples + v.pagamento + v.comissao + v.frete + v.perda + v.vendedor
+export const variavelDoCanal = (v: VariaveisCanal, simples: number) => simples + v.pagamento + v.comissao + (v.anuncio || 0) + v.frete + v.perda + v.vendedor
 
 export interface ItemCheio { custo: number; qtdMes: number }
 
@@ -52,6 +55,22 @@ export function negocio(itens: ItemCheio[], fixos: number, variavelMedio: number
     pctFixos: fat ? fixos / fat : null,
     markupGlobal: fat && custoTotal > 0 ? fat / custoTotal : null,
   }
+}
+
+/** Linha de publicidade do DRE: aparece na lista só como informação e fica fora da soma (o anúncio entra como % por canal). */
+export const DRE_PUBLICIDADE = 100
+/** Total dos gastos fixos que entram na conta. */
+export const somaFixos = (fixos: { valor: number; dre?: number }[]) => fixos.reduce((s, f) => s + (f.dre === DRE_PUBLICIDADE ? 0 : f.valor), 0)
+
+/**
+ * Com um faturamento esperado informado, o % de fixos é gastos fixos ÷ esse faturamento, e o markup
+ * global sai desse %. Sem ele, vale a conta do faturamento necessário.
+ */
+export function comFaturamentoEsperado(n: Negocio, esperado: number | null | undefined): Negocio {
+  if (!esperado || !(esperado > 0)) return n
+  const pctFixos = n.fixos / esperado
+  const den = 1 - (n.variavelMedio + pctFixos + n.margem)
+  return { ...n, pctFixos, markupGlobal: den > 1e-9 ? 1 / den : null }
 }
 
 /** Denominador da fórmula no canal. Zero ou negativo = não existe preço que feche a conta cheia. */

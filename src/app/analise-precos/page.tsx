@@ -1,4 +1,5 @@
 'use client'
+import { SeletorCanalLoja, type CanalLoja } from '@/components/ui/CanalLoja'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Search, RefreshCw, Calculator } from 'lucide-react'
@@ -35,6 +36,8 @@ export default function AnalisePrecosPage() {
   const [minimo, setMinimo] = useState(0.18)
   // régua da Calculadora completa: parte dos gastos fixos e lucro desejado (null = régua antiga)
   const [regua, setRegua] = useState<{ fixos: number; lucro: number } | null>(null)
+  const [canal, setCanal] = useState<CanalLoja>('fisica')
+  const [anuncio, setAnuncio] = useState(0)
   const [aviso, setAviso] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState('')
@@ -46,14 +49,15 @@ export default function AnalisePrecosPage() {
   const carregar = useCallback(async (atualizar = false) => {
     setLoading(true); setErro('')
     try {
-      const r = await fetch(`/api/precificar${atualizar ? '?atualizar=1' : ''}`)
+      const r = await fetch(`/api/precificar?canal=${canal}${atualizar ? '&atualizar=1' : ''}`)
       if (!r.ok) throw new Error()
       const d = await r.json()
       setItens(d.itens); setMeta(d.config.meta); setMinimo(d.config.minimo); setAviso(d.avisoFarol)
+      setAnuncio(d.config.anuncio ?? 0)
       setRegua(d.config.fixos != null && d.config.lucro != null ? { fixos: d.config.fixos, lucro: d.config.lucro } : null)
     } catch { setErro('Não foi possível carregar a análise. Tente de novo.') }
     finally { setLoading(false) }
-  }, [])
+  }, [canal])
   useEffect(() => { carregar() }, [carregar])
 
   const base = useMemo(() => itens.filter(i => !soComVenda || i.receita90d > 0), [itens, soComVenda])
@@ -81,6 +85,7 @@ export default function AnalisePrecosPage() {
         </div>
         <button onClick={() => carregar(true)} className="btn-ghost text-xs" disabled={loading}>{loading ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar</button>
       </div>
+      <SeletorCanalLoja canal={canal} onChange={setCanal} anuncio={anuncio} />
 
       {erro && <Alert type="error">{erro}</Alert>}
       {aviso && <Alert type="warning">{aviso} Sem ela não há preço atual nem vendas, então quase tudo aparece como "Sem dados".</Alert>}

@@ -11,7 +11,10 @@ import { analisar, curvaAbc } from '@/lib/precificacaoLoja'
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
-  const atualizar = new URL(req.url).searchParams.get('atualizar') === '1'
+  const sp = new URL(req.url).searchParams
+  const atualizar = sp.get('atualizar') === '1'
+  // loja física ou site: o site carrega o anúncio do canal
+  const canal = sp.get('canal') === 'online' ? 'online' as const : 'fisica' as const
 
   let precos: Awaited<ReturnType<typeof lerPrecosFarol>> = []
   let avisoFarol: string | null = null
@@ -24,7 +27,7 @@ export async function GET(req: NextRequest) {
   }
 
   const [config, produtos, kits] = await Promise.all([
-    lerConfigLojaComRegua(atualizar),
+    lerConfigLojaComRegua(atualizar, canal),
     db.produto.findMany({
       where: { status: 'ativo' },
       select: { skuPrincipal: true, nome: true, categoria: true, unidadeCompra: true, custoAtualizado: true, custoPorKg: true, custoUnitario: true, dataUltimaCompra: true, fornecedorPrincipal: true },

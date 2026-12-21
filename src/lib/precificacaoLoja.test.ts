@@ -89,3 +89,11 @@ test('curva ABC: A até ~80% do faturamento, B até ~95%, C o resto, sem venda �
   assert.equal(m.get('c'), 'B'); assert.equal(m.get('d'), 'C'); assert.equal(m.get('e'), 'C')
   assert.equal(m.get('f'), 'NOVO')
 })
+
+test('site: o anúncio sai da margem e sobe o preço ideal', () => {
+  const loja = { ...CONFIG_LOJA_PADRAO }, site = { ...CONFIG_LOJA_PADRAO, anuncio: 0.126 }
+  const a = analisar({ custo: 10.5, preco: 30, fracionado: true }, loja), b = analisar({ custo: 10.5, preco: 30, fracionado: true }, site)
+  assert.ok(Math.abs(a.margem! - b.margem! - 0.126) < 1e-9)
+  assert.ok(b.precoIdeal! > a.precoIdeal!)
+  assert.ok(b.descontoMaximo! < a.descontoMaximo!)
+})

@@ -46,6 +46,11 @@ export const CAMPOS_CONFIG_LOJA: { chave: keyof ConfigLoja; rotulo: string; tipo
   { chave: 'etiquetaExtra', rotulo: 'Etiqueta extra por pacote', tipo: 'reais' },
 ]
 
+/** Config usada nas contas: a da loja mais o anúncio do canal (site), quando houver. */
+export type ConfigConta = ConfigLoja & { anuncio?: number }
+/** Tudo o que sai do preço em percentual: imposto, taxa de pagamento e anúncio do canal. */
+const taxas = (c: ConfigConta) => c.imposto + c.taxaVariavel + (c.anuncio ?? 0)
+
 export type Semaforo = 'VERDE' | 'AMARELO' | 'VERMELHO'
 export type Situacao = 'CRITICO' | 'ABAIXO_DA_META' | 'NA_META' | 'SEM_DADOS'
 
@@ -66,22 +71,22 @@ export function custoBase(custo: number, fracionado: boolean, c: ConfigLoja): nu
 }
 
 /** Preço que entrega exatamente a meta de margem. */
-export function precoIdeal(custo: number | null, fracionado: boolean, c: ConfigLoja): number | null {
+export function precoIdeal(custo: number | null, fracionado: boolean, c: ConfigConta): number | null {
   if (!valido(custo)) return null
-  const divisor = 1 - c.imposto - c.meta - c.taxaVariavel
+  const divisor = 1 - taxas(c) - c.meta
   return divisor > 0 ? custoBase(custo, fracionado, c) / divisor : null
 }
 
 /** Margem de contribuição de um preço: o que sobra depois de custo, embalagem, imposto e taxas. */
-export function margem(preco: number | null, custoComEmbalagem: number | null, c: ConfigLoja): number | null {
+export function margem(preco: number | null, custoComEmbalagem: number | null, c: ConfigConta): number | null {
   if (!valido(preco) || custoComEmbalagem == null) return null
-  return (preco - custoComEmbalagem - preco * (c.imposto + c.taxaVariavel)) / preco
+  return (preco - custoComEmbalagem - preco * taxas(c)) / preco
 }
 
 /** Maior desconto que ainda mantém a margem mínima (0.175 = 17,5%). */
-export function descontoMaximo(custo: number | null, preco: number | null, fracionado: boolean, c: ConfigLoja): number | null {
+export function descontoMaximo(custo: number | null, preco: number | null, fracionado: boolean, c: ConfigConta): number | null {
   if (!valido(custo) || !valido(preco)) return null
-  const sobra = preco * (1 - c.imposto - c.taxaVariavel - c.minimo)
+  const sobra = preco * (1 - taxas(c) - c.minimo)
   return sobra > 0 ? Math.max(0, 1 - custoBase(custo, fracionado, c) / sobra) : 0
 }
 
@@ -111,7 +116,7 @@ const GRAMATURAS = [
 const r2 = (v: number) => Math.round(v * 100) / 100
 
 /** Preços proporcionais por gramatura e a margem real de cada pacote. */
-export function gramaturas(custoKg: number | null, precoKg: number | null, c: ConfigLoja) {
+export function gramaturas(custoKg: number | null, precoKg: number | null, c: ConfigConta) {
   if (!valido(precoKg)) return []
   return GRAMATURAS.map(g => {
     const preco = r2(precoKg * g.fator)
@@ -130,7 +135,7 @@ const PROMOCOES = [
 ]
 
 /** Margem que sobra em cada promoção, pelo preço líquido equivalente por kg ou unidade. */
-export function promocoes(e: EntradaPreco, c: ConfigLoja) {
+export function promocoes(e: EntradaPreco, c: ConfigConta) {
   if (!valido(e.custo) || !valido(e.preco)) return []
   const custo = custoBase(e.custo, e.fracionado, c)
   return PROMOCOES.map(p => {
@@ -141,7 +146,7 @@ export function promocoes(e: EntradaPreco, c: ConfigLoja) {
 }
 
 /** Tudo o que a análise de preços precisa de um produto. */
-export function analisar(e: EntradaPreco, c: ConfigLoja) {
+export function analisar(e: EntradaPreco, c: ConfigConta) {
   const ideal = precoIdeal(e.custo, e.fracionado, c)
   const m = valido(e.custo) ? margem(e.preco, custoBase(e.custo, e.fracionado, c), c) : null
   const descMax = descontoMaximo(e.custo, e.preco, e.fracionado, c)

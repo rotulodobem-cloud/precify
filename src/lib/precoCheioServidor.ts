@@ -6,7 +6,7 @@ import db from '@/lib/db'
 import { lerConfigLoja } from '@/lib/configLoja'
 import { lerConfigMkt } from '@/lib/configMkt'
 import { montarSugestoes, lerPrecosFarol, lerRentabilidade } from '@/lib/giroEstoque'
-import { CANAIS_CHEIO, type CanalId, type VariaveisCanal } from '@/lib/precoCheio'
+import { CANAIS_CHEIO, DRE_PUBLICIDADE, type CanalId, type VariaveisCanal } from '@/lib/precoCheio'
 import { lerMeusAnuncios } from '@/lib/meusAnuncios'
 import { carregarProdutos, entradaDoVinculo } from '@/lib/concorrentes'
 import { gramasDoTitulo, unidadesDoTitulo } from '@/lib/concorrentesTexto'
@@ -18,7 +18,7 @@ const CHAVE = 'preco_cheio'
 export interface GastoFixo { nome: string; valor: number; dre?: number }
 export const LINHAS_DRE = [110, 120, 100, 130]
 
-export interface FixosDoDre { inicio: string; fim: string; linhas: { ordem: number; linha: string; media_mes: number }[] }
+export interface FixosDoDre { inicio: string; fim: string; receita_mes: number | null; linhas: { ordem: number; linha: string; media_mes: number }[] }
 
 /** Média mensal dos gastos fixos nos últimos 3 meses fechados do DRE do Farol (consulta só de leitura). */
 export async function lerFixosDoDre(): Promise<FixosDoDre> {
@@ -31,9 +31,46 @@ export async function lerFixosDoDre(): Promise<FixosDoDre> {
   })
   if (!r.ok) throw new Error(`O Farol não respondeu (erro ${r.status}).`)
   const j = (await r.json()) as FixosDoDre
-  return { inicio: j.inicio, fim: j.fim, linhas: (j.linhas ?? []).filter(l => LINHAS_DRE.includes(l.ordem) && Number.isFinite(Number(l.media_mes))).map(l => ({ ...l, media_mes: Math.max(0, Number(l.media_mes)) })) }
+  const receita = Number((j as { receita_mes?: unknown }).receita_mes)
+  return { inicio: j.inicio, fim: j.fim, receita_mes: Number.isFinite(receita) && receita > 0 ? receita : null, linhas: (j.linhas ?? []).filter(l => LINHAS_DRE.includes(l.ordem) && Number.isFinite(Number(l.media_mes))).map(l => ({ ...l, media_mes: Math.max(0, Number(l.media_mes)) })) }
 }
+// ── Conferência automática com o DRE ─────────────────────────
+// Uma vez por dia o servidor relê o DRE do Farol e guarda o resultado. A tela compara com o que
+// estava no DRE quando os gastos fixos foram salvos pela última vez e só avisa se a diferença for grande.
+const CHAVE_DRE = 'preco_cheio_dre'
+export interface DreGuardado extends FixosDoDre { lidoEm: string }
+/** Gastos fixos do DRE sem a publicidade. */
+export const fixosSemPublicidade = (d: FixosDoDre) => Math.round(d.linhas.reduce((s, l) => s + (l.ordem === DRE_PUBLICIDADE ? 0 : l.media_mes), 0) * 100) / 100
+
+export async function lerDreGuardado(): Promise<DreGuardado | null> {
+  const l = await db.configuracao.findUnique({ where: { chave: CHAVE_DRE } })
+  if (!l) return null
+  try { const j = JSON.parse(l.valor) as DreGuardado; return Array.isArray(j.linhas) && j.lidoEm ? j : null } catch { return null }
+}
+let relendo = false
+export async function atualizarDreGuardado(): Promise<DreGuardado | null> {
+  if (relendo) return null
+  relendo = true
+  try {
+    const d: DreGuardado = { ...(await lerFixosDoDre()), lidoEm: new Date().toISOString() }
+    if (!d.linhas.length) return null
+    const valor = JSON.stringify(d)
+    await db.configuracao.upsert({ where: { chave: CHAVE_DRE }, update: { valor }, create: { chave: CHAVE_DRE, valor, descricao: 'Calculadora completa: última leitura do DRE do Farol (conferência automática)' } })
+    return d
+  } catch { return null } finally { relendo = false }
+}
+/** Devolve a última leitura e, se ela tem mais de um dia, dispara outra sem segurar a tela. */
+async function dreDoDia(): Promise<DreGuardado | null> {
+  const d = await lerDreGuardado().catch(() => null)
+  if (!d || Date.now() - new Date(d.lidoEm).getTime() > 24 * 3600 * 1000) void atualizarDreGuardado()
+  return d
+}
+
 export interface ConfigCheio {
+  /** faturamento esperado por mês: o % de fixos é gastos fixos ÷ este valor; null = usar o faturamento necessário */
+  faturamentoEsperado: number | null
+  /** retrato do DRE quando os gastos fixos foram salvos pela última vez (base da conferência automática) */
+  revisao: { fixosDre: number; receita: number | null; em: string } | null
   margem: number
   fixos: GastoFixo[]
   canais: Record<CanalId, VariaveisCanal>
@@ -59,14 +96,16 @@ async function padrao(): Promise<ConfigCheio> {
   const [loja, mkt] = await Promise.all([lerConfigLoja(), lerConfigMkt()])
   const perda = loja.perda
   return {
+    faturamentoEsperado: null,
+    revisao: null,
     margem: 0.20,
     fixos: FIXOS_INICIAIS,
     canais: {
-      fisica: { pagamento: loja.taxaVariavel, comissao: 0, frete: 0, perda, vendedor: 0, custoUn: 0 },
-      online: { pagamento: loja.taxaVariavel, comissao: 0, frete: 0, perda, vendedor: 0, custoUn: 0 },
-      ml: { pagamento: 0, comissao: mkt.ml.comissao, frete: 0, perda, vendedor: 0, custoUn: mkt.ml.embalagem + mkt.ml.coleta + mkt.ml.armazenagem },
-      shopee: { pagamento: 0, comissao: mkt.shopee.comissao + mkt.shopee.servico + mkt.shopee.transacao, frete: 0, perda, vendedor: 0, custoUn: 4.5 + mkt.shopee.embalagem + mkt.shopee.devolucao + mkt.shopee.frete },
-      tiktok: { pagamento: 0, comissao: mkt.tiktok.comissaoBaixa + mkt.tiktok.outras, frete: 0, perda, vendedor: 0, custoUn: mkt.tiktok.taxaFixaBaixa + mkt.tiktok.embalagem + mkt.tiktok.frete },
+      fisica: { pagamento: loja.taxaVariavel, comissao: 0, anuncio: 0, frete: 0, perda, vendedor: 0, custoUn: 0 },
+      online: { pagamento: loja.taxaVariavel, comissao: 0, anuncio: 0.126, frete: 0, perda, vendedor: 0, custoUn: 0 },
+      ml: { pagamento: 0, comissao: mkt.ml.comissao, anuncio: 0.05, frete: 0, perda, vendedor: 0, custoUn: mkt.ml.embalagem + mkt.ml.coleta + mkt.ml.armazenagem },
+      shopee: { pagamento: 0, comissao: mkt.shopee.comissao + mkt.shopee.servico + mkt.shopee.transacao, anuncio: 0.05, frete: 0, perda, vendedor: 0, custoUn: 4.5 + mkt.shopee.embalagem + mkt.shopee.devolucao + mkt.shopee.frete },
+      tiktok: { pagamento: 0, comissao: mkt.tiktok.comissaoBaixa + mkt.tiktok.outras, anuncio: 0, frete: 0, perda, vendedor: 0, custoUn: mkt.tiktok.taxaFixaBaixa + mkt.tiktok.embalagem + mkt.tiktok.frete },
     },
     participacaoManual: null,
     estrategicos: [],
@@ -103,13 +142,20 @@ function mesclar(base: ConfigCheio, o: unknown, estrito: boolean): ConfigCheio {
       const v = (j.canais as Record<string, Record<string, unknown>>)[c.id]
       if (!v || typeof v !== 'object') continue
       const atual = { ...cfg.canais[c.id] }
-      for (const k of ['pagamento', 'comissao', 'frete', 'perda', 'vendedor'] as const) {
+      for (const k of ['pagamento', 'comissao', 'anuncio', 'frete', 'perda', 'vendedor'] as const) {
         if (v[k] === undefined) continue
         const n = pct(v[k]); if (n != null) atual[k] = n; else erro(`Percentual inválido em ${c.nome}.`)
       }
       if (v.custoUn !== undefined) { const n = reais(v.custoUn); if (n != null && n <= 500) atual.custoUn = n; else erro(`Custo por unidade inválido em ${c.nome}.`) }
       cfg.canais[c.id] = atual
     }
+  }
+  if (j.faturamentoEsperado === null) cfg.faturamentoEsperado = null
+  else if (j.faturamentoEsperado !== undefined) { const f = reais(j.faturamentoEsperado); if (f != null && f >= 1000) cfg.faturamentoEsperado = f; else erro('Faturamento esperado inválido.') }
+  if (j.revisao && typeof j.revisao === 'object') {
+    const r = j.revisao as Record<string, unknown>
+    const f = reais(r.fixosDre)
+    if (f != null && typeof r.em === 'string') cfg.revisao = { fixosDre: f, receita: reais(r.receita), em: r.em.slice(0, 30) }
   }
   if (j.participacaoManual === null) cfg.participacaoManual = null
   else if (j.participacaoManual && typeof j.participacaoManual === 'object') {
@@ -140,7 +186,14 @@ export async function lerConfigCheio(): Promise<ConfigCheio> {
 }
 
 export async function salvarConfigCheio(novo: unknown): Promise<ConfigCheio> {
-  const cfg = mesclar(await lerConfigCheio(), novo, true)
+  // a base da conferência automática não vem da tela: é o servidor que tira o retrato do DRE
+  const limpo = novo && typeof novo === 'object' ? { ...(novo as Record<string, unknown>), revisao: undefined } : novo
+  const cfg = mesclar(await lerConfigCheio(), limpo, true)
+  const mexeuNaBase = !!limpo && typeof limpo === 'object' && ('fixos' in limpo || 'faturamentoEsperado' in limpo)
+  if (mexeuNaBase) {
+    const dre = (await lerDreGuardado().catch(() => null)) ?? (await atualizarDreGuardado())
+    if (dre) cfg.revisao = { fixosDre: fixosSemPublicidade(dre), receita: dre.receita_mes, em: new Date().toISOString() }
+  }
   const valor = JSON.stringify(cfg)
   await db.configuracao.upsert({ where: { chave: CHAVE }, update: { valor }, create: { chave: CHAVE, valor, descricao: 'Precificação cheia: gastos fixos, variáveis por canal e margem' } })
   return cfg
@@ -222,8 +275,8 @@ async function participacao90d(): Promise<Record<CanalId, number> | null> {
 }
 
 export async function dadosDoNegocio() {
-  const [config, loja, sug, precos, participacaoFarol, proprios] = await Promise.all([
-    lerConfigCheio(), lerConfigLoja(), montarSugestoes(30), lerPrecosFarol(false).catch(() => []), participacao90d(),
+  const [config, loja, sug, precos, participacaoFarol, dre, proprios] = await Promise.all([
+    lerConfigCheio(), lerConfigLoja(), montarSugestoes(30), lerPrecosFarol(false).catch(() => []), participacao90d(), dreDoDia(),
     anunciosProprios().catch(() => ({ anuncios: [] as AnuncioCheio[], mlSemFull: 0, semConta: 0 })),
   ])
   const precoDe = new Map(precos.map(p => [p.sku, p.preco]))
@@ -238,6 +291,8 @@ export async function dadosDoNegocio() {
   return {
     config, simples: loja.imposto, produtos,
     participacaoFarol,
+    // última leitura automática do DRE: gastos fixos sem publicidade e faturamento médio (para a conferência)
+    dre: dre ? { lidoEm: dre.lidoEm, inicio: dre.inicio, fim: dre.fim, fixos: fixosSemPublicidade(dre), receita: dre.receita_mes, publicidade: dre.linhas.find(l => l.ordem === DRE_PUBLICIDADE)?.media_mes ?? null } : null,
     anuncios: proprios.anuncios, mlSemFull: proprios.mlSemFull, anunciosSemConta: proprios.semConta,
     // as taxas dos marketplaces são as mesmas da tela Precificar marketplaces
     configMkt: await lerConfigMkt(),

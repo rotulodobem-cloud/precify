@@ -1,5 +1,6 @@
 'use client'
 import type { ConfigLojaRegua } from '@/lib/reguaCheia'
+import { SeletorCanalLoja, type CanalLoja } from '@/components/ui/CanalLoja'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -39,6 +40,7 @@ function PrecificarContent() {
   const [itens, setItens] = useState<Item[]>([])
   const [config, setConfig] = useState<ConfigLojaRegua>(CONFIG_LOJA_PADRAO)
   const [aviso, setAviso] = useState<string | null>(null)
+  const [canal, setCanal] = useState<CanalLoja>('fisica')
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
@@ -53,13 +55,13 @@ function PrecificarContent() {
   const carregar = useCallback(async (atualizar = false) => {
     setLoading(true); setErro('')
     try {
-      const r = await fetch(`/api/precificar${atualizar ? '?atualizar=1' : ''}`)
+      const r = await fetch(`/api/precificar?canal=${canal}${atualizar ? '&atualizar=1' : ''}`)
       if (!r.ok) throw new Error()
       const d = await r.json()
       setItens(d.itens); setConfig(d.config); setAviso(d.avisoFarol)
     } catch { setErro('Não foi possível carregar o catálogo. Tente de novo.') }
     finally { setLoading(false) }
-  }, [])
+  }, [canal])
   useEffect(() => { carregar() }, [carregar])
 
   const [livreFracionado, setLivreFracionado] = useState(true)
@@ -113,7 +115,7 @@ function PrecificarContent() {
       return [c.chave, c.tipo === 'pct' ? v / 100 : v]
     }))
     try {
-      const r = await fetch('/api/precificar/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
+      const r = await fetch(`/api/precificar/config?canal=${canal}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
       const d = await r.json().catch(() => ({}))
       if (!r.ok) { setErro(d.error ?? 'Não foi possível salvar os parâmetros.'); return }
       setConfig(d); setEditando(false); setSalvoMsg(`Parâmetros salvos. Imposto: ${(d.imposto * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% (vale para loja, site e marketplaces).`); setTimeout(() => setSalvoMsg(''), 6000)
@@ -134,6 +136,7 @@ function PrecificarContent() {
           <button onClick={() => carregar(true)} className="btn-ghost text-xs" disabled={loading}>{loading ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar</button>
         </div>
       </div>
+      <SeletorCanalLoja canal={canal} onChange={setCanal} anuncio={config.anuncio} />
 
       {erro && <Alert type="error">{erro}</Alert>}
       {salvoMsg && <Alert type="success">{salvoMsg}</Alert>}
@@ -256,6 +259,7 @@ function PrecificarContent() {
                 {[
                   ['Imposto Simples', pct(config.imposto)],
                   ['Taxas de pagamento e caixa', pct(config.taxaVariavel, 2)],
+                  ...(config.anuncio ? [['Anúncio do site', pct(config.anuncio)]] : []),
                   ['Perda no fracionamento', pct(config.perda)],
                   ...(config.fixos != null && config.lucro != null ? [
                     ['Parte dos gastos fixos', pct(config.fixos)],
