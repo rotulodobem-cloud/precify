@@ -46,6 +46,8 @@ export interface ConfigMkt {
   }
   shopee: {
     comissao: number
+    /** a partir de R$ 80 a Shopee cobra um percentual menor (e taxa fixa maior): este valor substitui comissão + serviço + transação */
+    pctAlto: number
     ads: number
     servico: number
     transacao: number
@@ -83,7 +85,7 @@ export const CONFIG_MKT_PADRAO: ConfigMkt = {
   ml: { comissao: 0.14, ads: 0.092, embalagem: 0.90, coleta: 0.60, armazenagem: 0, tetoEnvio: 0.25, tetoAte: 29, fatorRoas: 1 },
   // ML comum: valores herdados da calculadora anterior do Precify (taxa fixa e embalagem) e frete médio estimado
   mlComum: { taxaFixa: 6.25, limiteTaxa: 79, frete: 16, embalagem: 1.50 },
-  shopee: { comissao: 0.186, ads: 0.203, servico: 0.05, transacao: 0.014, afiliados: 0.024, devolucao: 0.49, embalagem: 1.50, frete: 1.22, freteDireta: 3.99, fatorRoas: 0.75 },
+  shopee: { comissao: 0.186, pctAlto: 0.14, ads: 0.203, servico: 0.05, transacao: 0.014, afiliados: 0.024, devolucao: 0.49, embalagem: 1.50, frete: 1.22, freteDireta: 3.99, fatorRoas: 0.75 },
   // TikTok: taxas herdadas da calculadora anterior do Precify; Ads sem histórico, começa em zero
   tiktok: { comissaoBaixa: 0.10, comissaoAlta: 0.06, taxaFixaBaixa: 4, taxaFixaAlta: 6, faixaAlta: 50, outras: 0.06, ads: 0, embalagem: 1.50, frete: 0, fatorRoas: 1 },
 }
@@ -112,7 +114,8 @@ export const CAMPOS_CONFIG_MKT: { grupo: string; campos: { caminho: string; rotu
     { caminho: 'mlComum.embalagem', rotulo: 'Embalagem por venda', tipo: 'reais' },
   ] },
   { grupo: 'Shopee', campos: [
-    { caminho: 'shopee.comissao', rotulo: 'Comissão', tipo: 'pct' },
+    { caminho: 'shopee.comissao', rotulo: 'Comissão (preço até R$ 79,99)', tipo: 'pct' },
+    { caminho: 'shopee.pctAlto', rotulo: 'Percentual total a partir de R$ 80 (no lugar de comissão + serviço + transação)', tipo: 'pct' },
     { caminho: 'shopee.servico', rotulo: 'Taxa de serviço adicional', tipo: 'pct' },
     { caminho: 'shopee.transacao', rotulo: 'Taxa de transação', tipo: 'pct' },
     { caminho: 'shopee.afiliados', rotulo: 'Afiliados embutidos no preço (deixe 0: a comissão é calculada à parte)', tipo: 'pct' },
@@ -224,8 +227,11 @@ export const freteShopee = (e: EntradaMkt, c: ConfigMkt) =>
   e.entregaShopee === 'padrao' ? 0 : e.entregaShopee === 'direta' ? c.shopee.freteDireta : c.shopee.frete
 const fixosShopee = (e: EntradaMkt, c: ConfigMkt) => c.shopee.embalagem + c.shopee.devolucao + freteShopee(e, c)
 const pctML = (e: EntradaMkt, c: ConfigMkt) => (e.comissaoML ?? c.ml.comissao) + c.imposto + (e.adsML ?? c.ml.ads)
-const pctShopee = (e: EntradaMkt, c: ConfigMkt) =>
-  c.shopee.comissao + c.shopee.servico + c.shopee.transacao + c.shopee.afiliados + c.imposto + (e.adsShopee ?? c.shopee.ads)
+/** A partir de R$ 80 (segunda faixa da taxa fixa em diante) o percentual da Shopee cai. */
+export const LIMITE_PCT_SHOPEE = 80
+const taxasShopee = (alto: boolean, c: ConfigMkt) => (alto ? c.shopee.pctAlto : c.shopee.comissao + c.shopee.servico + c.shopee.transacao)
+const pctShopee = (e: EntradaMkt, c: ConfigMkt, alto: boolean) =>
+  taxasShopee(alto, c) + c.shopee.afiliados + c.imposto + (e.adsShopee ?? c.shopee.ads)
 /** ML comum: abaixo do limite paga a taxa fixa; a partir dele, o frete grátis fica por conta da loja. */
 export const custoVendaMlComum = (preco: number, c: ConfigMkt) => (preco >= c.mlComum.limiteTaxa ? c.mlComum.frete : c.mlComum.taxaFixa)
 const fixosTiktok = (c: ConfigMkt) => c.tiktok.embalagem + c.tiktok.frete
@@ -271,9 +277,11 @@ export function resultado(canal: Canal, preco: number, e: EntradaMkt, c: ConfigM
       ]
     : [
         { rotulo: 'Custo do produto', valor: e.custo },
-        { rotulo: 'Comissão', valor: preco * c.shopee.comissao },
+        ...(preco >= LIMITE_PCT_SHOPEE
+          ? [{ rotulo: 'Comissão e taxas (preço a partir de R$ 80)', valor: preco * c.shopee.pctAlto }]
+          : [{ rotulo: 'Comissão', valor: preco * c.shopee.comissao }]),
         { rotulo: 'Taxa fixa por item', valor: taxaFixaShopee(preco) },
-        { rotulo: 'Serviço, transação e afiliados', valor: preco * (c.shopee.servico + c.shopee.transacao + c.shopee.afiliados) },
+        { rotulo: 'Serviço, transação e afiliados', valor: preco * (preco >= LIMITE_PCT_SHOPEE ? c.shopee.afiliados : c.shopee.servico + c.shopee.transacao + c.shopee.afiliados) },
         { rotulo: 'Imposto', valor: preco * c.imposto },
         { rotulo: 'Ads', valor: preco * (e.adsShopee ?? c.shopee.ads) },
         { rotulo: 'Embalagem, devolução e frete do pedido', valor: fixosShopee(e, c) },
@@ -343,7 +351,7 @@ export function precoParaMargem(canal: Canal, margem: number, e: EntradaMkt, c: 
   const faixas = inicios.map((de, i): FaixaPreco => {
     const ate = i + 1 < inicios.length ? inicios[i + 1] - 0.01 : null
     // no TikTok a comissão também muda de faixa; nos outros só o custo fixo
-    const pctFaixa = canal === 'ml' || canal === 'mlComum' ? pctML(e, c) : canal === 'shopee' ? pctShopee(e, c)
+    const pctFaixa = canal === 'ml' || canal === 'mlComum' ? pctML(e, c) : canal === 'shopee' ? pctShopee(e, c, i > 0)
       : (i === 0 ? c.tiktok.comissaoBaixa : c.tiktok.comissaoAlta) + c.tiktok.outras + c.imposto + (e.adsTiktok ?? c.tiktok.ads)
     const k = 1 - pctFaixa - margem
     const custoFaixa = canal === 'mlComum' ? (i === 0 ? c.mlComum.taxaFixa : c.mlComum.frete) : canal === 'ml' ? envioTabelaML(e.pesoKg, i) : canal === 'shopee' ? TAXA_FIXA_SHOPEE[i]

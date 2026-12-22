@@ -49,12 +49,25 @@ test('preço ideal e piso no ML: vale o menor preço coerente com a faixa de env
   perto(resultado('ml', ideal.preco!, e, C).margemPct, C.meta, 0.0005)
 })
 
+// Shopee como a planilha antiga calculava: comissão + serviço + transação em qualquer faixa de preço
+const PLANO = { ...C, shopee: { ...C.shopee, pctAlto: C.shopee.comissao + C.shopee.servico + C.shopee.transacao } }
+
 test('preço ideal e piso na Shopee: a taxa fixa empurra o preço para a faixa de cima', () => {
-  // planilha: ideal R$ 242,72 e piso R$ 136,96
-  const ideal = precoParaMargem('shopee', C.meta, e, C)
+  // planilha (feita com o mesmo percentual em qualquer preço): ideal R$ 242,72 e piso R$ 136,96
+  const ideal = precoParaMargem('shopee', C.meta, e, PLANO)
   perto(ideal.preco, 242.72, 0.6)
-  perto(precoParaMargem('shopee', C.piso, e, C).preco, 136.96, 0.3)
-  perto(resultado('shopee', ideal.preco!, e, C).margemPct, C.meta, 0.0005)
+  perto(precoParaMargem('shopee', C.piso, e, PLANO).preco, 136.96, 0.3)
+  perto(resultado('shopee', ideal.preco!, e, PLANO).margemPct, C.meta, 0.0005)
+})
+
+test('Shopee a partir de R$ 80: o percentual cai e o preço ideal fica menor', () => {
+  const novo = precoParaMargem('shopee', C.meta, e, C), antigo = precoParaMargem('shopee', C.meta, e, PLANO)
+  assert.ok(novo.preco! < antigo.preco!)
+  // o preço ideal entrega a meta com as taxas da faixa em que caiu
+  perto(resultado('shopee', novo.preco!, e, C).margemPct, C.meta, 0.0005)
+  // abaixo de R$ 80 nada muda; a partir de R$ 80 sobra mais
+  assert.equal(resultado('shopee', 60, e, C).margem, resultado('shopee', 60, e, PLANO).margem)
+  perto(resultado('shopee', 100, e, C).margem - resultado('shopee', 100, e, PLANO).margem, 100 * (0.25 - C.shopee.pctAlto), 0.01)
 })
 
 test('envio do Full Super: tabela por peso e faixa, com teto de 25% abaixo de R$ 29', () => {
@@ -70,7 +83,7 @@ test('taxa fixa da Shopee muda por faixa de preço', () => {
 })
 
 test('taxas somando mais de 100% com a margem: não existe preço', () => {
-  const r = precoParaMargem('shopee', 0.5, e, C)
+  const r = precoParaMargem('shopee', 0.5, e, PLANO)
   assert.equal(r.preco, null)
 })
 
