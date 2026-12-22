@@ -177,6 +177,11 @@ test('plano de Ads: sem Ads abaixo do piso; meta da Shopee corrigida pelo fator'
   // chá avulso a R$ 23,90 (custo 6,50): sobra abaixo de 15% → sem Ads
   const cha = planoAds('shopee', resultado('shopee', 23.9, { custo: 6.5, pesoKg: 0.1, adsShopee: 0 }, C), C)
   assert.equal(cha.cabe, false); assert.equal(cha.metaConfigurar, null)
+  // com o plano fechado em 5% de anúncio na Shopee, o Ads para em 5% mesmo sobrando mais: ROAS real 20
+  const comPlano = planoAds('shopee', sh, { ...C, tetoAnuncio: { ml: 0.05, shopee: 0.05, tiktok: 0 } })
+  assert.ok(p.adsMaximo > 0.05)
+  perto(comPlano.adsMaximo, 0.05, 1e-9); perto(comPlano.roasReal, 20, 1e-6); perto(comPlano.metaConfigurar, 20 / 0.75, 1e-6)
+  assert.equal(comPlano.tetoPlano, 0.05); assert.equal(p.tetoPlano, null)
   // no ML o fator é 1: meta = ROAS real
   const ml = planoAds('ml', resultado('ml', 45, { ...e, adsML: 0 }, C), C)
   perto(ml.metaConfigurar, ml.roasReal!, 0.0001)

@@ -22,6 +22,8 @@ export interface ConfigMkt {
    * canal, vindos da Calculadora completa. Serve para mostrar o lucro depois da estrutura; não muda preço nenhum.
    */
   estrutura?: { fixos: number; anuncio: { ml: number; shopee: number; tiktok: number } }
+  /** Teto de anúncio de cada canal no plano (% da venda). Vai para todos os logins: limita o Ads e não revela custo nem margem. */
+  tetoAnuncio?: { ml: number; shopee: number; tiktok: number }
   ml: {
     comissao: number
     ads: number
@@ -316,16 +318,23 @@ export interface PlanoAds {
   fator: number
   /** quanto pode gastar de Ads por venda, em R$ */
   adsPorVenda: number
+  /** teto de anúncio do plano (Calculadora completa), quando foi ele que limitou o Ads */
+  tetoPlano: number | null
 }
 export function planoAds(canal: Canal, r: ResultadoMkt, c: ConfigMkt): PlanoAds {
   const fator = canal === 'ml' || canal === 'mlComum' ? c.ml.fatorRoas : canal === 'shopee' ? c.shopee.fatorRoas : c.tiktok.fatorRoas
   const sobra = r.sobraAntesAds
-  const cabe = sobra >= c.piso - 1e-6 && r.adsMaximo > 1e-9
-  const roasReal = cabe ? 1 / r.adsMaximo : null
+  // O plano fecha quanto da venda de cada canal pode ir para anúncio: o Ads não passa disso, mesmo sobrando mais.
+  const plano = c.tetoAnuncio?.[canal === 'shopee' ? 'shopee' : canal === 'tiktok' ? 'tiktok' : 'ml'] ?? 0
+  const limitou = plano > 0 && plano < r.adsMaximo
+  const maximo = limitou ? plano : r.adsMaximo
+  const cabe = sobra >= c.piso - 1e-6 && maximo > 1e-9
+  const roasReal = cabe ? 1 / maximo : null
   return {
-    cabe, sobra, adsMaximo: cabe ? r.adsMaximo : 0, roasReal,
+    cabe, sobra, adsMaximo: cabe ? maximo : 0, roasReal,
     metaConfigurar: roasReal != null && fator > 0 ? roasReal / fator : roasReal,
-    fator, adsPorVenda: cabe ? r.adsMaximo * r.preco : 0,
+    fator, adsPorVenda: cabe ? maximo * r.preco : 0,
+    tetoPlano: cabe && limitou ? plano : null,
   }
 }
 

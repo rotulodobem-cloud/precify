@@ -4,11 +4,15 @@ import { roleFromCookie } from '@/lib/auth'
 import { lerEstruturaMkt } from '@/lib/reguaCheia'
 import type { ConfigMkt } from '@/lib/precificacaoMkt'
 
-/** A parte dos gastos fixos só vai para a dona da loja; o funcionário recebe a config sem ela. */
+/**
+ * O teto de anúncio de cada canal vai para todos os logins (é o que limita o Ads). A parte dos gastos fixos só vai
+ * para a dona da loja; o funcionário recebe a config sem ela.
+ */
 async function comEstrutura(req: NextRequest, cfg: ConfigMkt): Promise<ConfigMkt> {
-  if (roleFromCookie(req.cookies.get('precify_auth')?.value) !== 'admin') return cfg
   const estrutura = await lerEstruturaMkt()
-  return estrutura ? { ...cfg, estrutura } : cfg
+  if (!estrutura) return cfg
+  const comTeto = { ...cfg, tetoAnuncio: estrutura.anuncio }
+  return roleFromCookie(req.cookies.get('precify_auth')?.value) === 'admin' ? { ...comTeto, estrutura } : comTeto
 }
 
 export const dynamic = 'force-dynamic'

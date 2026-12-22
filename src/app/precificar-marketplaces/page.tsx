@@ -143,7 +143,9 @@ function PainelCanal({ canal, entrada, precoTeste, cfg, unidades, vendasDia, afi
                   <p className="text-[11px] text-tinta-fraca mt-1">Preencha "Vendas por dia que você espera" para ver a verba diária.</p>
                 )}
                 <p className="text-[11px] text-tinta-fraca mt-2 pt-2 border-t border-ok/20 leading-relaxed">
-                  <strong className="text-tinta">Por quê:</strong> sobram {pct(ads.sobra)} sem Ads − {pct(cfg.reservaAds, 0)} de lucro garantido = Ads até {pct(ads.adsMaximo)} do preço → ROAS real de {dec(ads.roasReal ?? 0)}
+                  <strong className="text-tinta">Por quê:</strong> {ads.tetoPlano != null
+                    ? <>o seu plano separa {pct(ads.tetoPlano)} da venda para anúncio neste canal</>
+                    : <>sobram {pct(ads.sobra)} sem Ads − {pct(cfg.reservaAds, 0)} de lucro garantido = Ads até {pct(ads.adsMaximo)} do preço</>} → ROAS real de {dec(ads.roasReal ?? 0)}
                   {Math.abs(ads.fator - 1) > 1e-9
                     ? <> → ÷ {dec(ads.fator, 2)} ({canal === 'shopee' ? 'a Shopee' : canal === 'tiktok' ? 'o TikTok' : 'o Mercado Livre'} entrega ROAS ~{Math.round((1 - ads.fator) * 100)}% abaixo da meta) = <strong className="text-tinta">{dec(ads.metaConfigurar)}</strong></>
                     : <> (aqui a meta é igual ao ROAS real)</>}.
