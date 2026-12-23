@@ -11,7 +11,7 @@ import {
 import type { ConfigCheio, ProdutoCheio, GastoFixo, AnuncioCheio } from '@/lib/precoCheioServidor'
 import { resultado, precoParaMargem, type ConfigMkt, type EntradaMkt } from '@/lib/precificacaoMkt'
 
-interface Dados { config: ConfigCheio; simples: number; produtos: ProdutoCheio[]; participacaoFarol: Record<CanalId, number> | null; semCusto: number; dre?: { lidoEm: string; inicio: string; fim: string; fixos: number; receita: number | null; publicidade: number | null; canais?: Record<CanalId, { receita: number; publicidade: number }> | null; plano?: { inicio: string; fim: string; meses: number; canais: Record<CanalId, { receita: number; publicidade: number }> } | null } | null; anuncios?: AnuncioCheio[]; mlSemFull?: number; anunciosSemConta?: number; configMkt?: ConfigMkt }
+interface Dados { config: ConfigCheio; simples: number; produtos: ProdutoCheio[]; participacaoFarol: Record<CanalId, number> | null; semCusto: number; dre?: { origem?: string | null; totalFixo?: number | null; pctFixo?: number | null; lidoEm: string; inicio: string; fim: string; fixos: number; receita: number | null; publicidade: number | null; canais?: Record<CanalId, { receita: number; publicidade: number }> | null; plano?: { inicio: string; fim: string; meses: number; canais: Record<CanalId, { receita: number; publicidade: number }> } | null } | null; anuncios?: AnuncioCheio[]; mlSemFull?: number; anunciosSemConta?: number; configMkt?: ConfigMkt }
 /** Linha da tabela: produto da loja (preço por kg ou unidade) ou anúncio de marketplace (preço e custo do pacote). */
 type LinhaItem = ProdutoCheio & { chave: string; anuncio?: AnuncioCheio }
 type Aba = 'calculadora' | 'fixos' | 'variaveis' | 'simulacao'
@@ -240,6 +240,8 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
   // Conferência automática: compara a leitura diária do DRE com o retrato tirado quando os fixos foram salvos.
   // Só avisa se os fixos mudaram mais de 8% ou se o faturamento real ficou mais de 15% longe do esperado.
   const plano = d.dre?.plano ?? null
+  // o Farol já entrega o custo fixo planejado: as linhas dele chegam prontas e não se editam aqui
+  const planejado = d.dre?.origem === 'planejado'
   const mesAno = (s: string) => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' }).replace('. de ', '/').replace('.', '')
   const anuncioReal = CANAIS_CHEIO.flatMap(x => {
     const r = (plano?.canais ?? d.dre?.canais)?.[x.id]
@@ -251,7 +253,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
   const desvio = (() => {
     if (!d.dre) return null
     const rev = cfg.revisao
-    const fx = rev && rev.fixosDre > 0 && Math.abs(d.dre.fixos - rev.fixosDre) / rev.fixosDre > 0.08 ? { antes: rev.fixosDre, agora: d.dre.fixos } : null
+    const fx = !planejado && rev && rev.fixosDre > 0 && Math.abs(d.dre.fixos - rev.fixosDre) / rev.fixosDre > 0.08 ? { antes: rev.fixosDre, agora: d.dre.fixos } : null
     // faturamento e anúncio são o plano de 2027: só comparam com meses fechados do plano
     const fatPlano = plano ? CANAIS_CHEIO.reduce((s, x) => s + (plano.canais[x.id]?.receita ?? 0), 0) : 0
     const rc = cfg.faturamentoEsperado && fatPlano > 0 && Math.abs(fatPlano - cfg.faturamentoEsperado) / cfg.faturamentoEsperado > 0.15 ? { real: fatPlano, esperado: cfg.faturamentoEsperado } : null
@@ -431,27 +433,30 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
       {/* ── GASTOS FIXOS ── */}
       {aba === 'fixos' && (
         <div className="card p-4 space-y-3 max-w-3xl">
-          <p className="text-sm text-tinta-fraca">Valor por mês de cada gasto fixo (use a média dos últimos 3 meses do DRE). Entram pró-labore, salários e encargos, provisões de 13º e férias, aluguel, contador, sistemas, internet, energia e água. A publicidade aparece só como informação e fica fora da soma: o anúncio entra como percentual de cada canal, na aba Gastos variáveis. Investimentos (computador, móveis, veículo) não entram. Um valor negativo funciona como ajuste, para descontar algo que o DRE ainda não mostra.</p>
+          {planejado && <p className="text-sm"><strong>Custo fixo planejado no Farol.</strong> <span className="text-tinta-fraca">As linhas marcadas &quot;do Farol&quot; chegam prontas e acompanham o Farol sozinhas, todo dia. Para mudar, altere o planejamento lá. Não crie linha de ajuste aqui: ela contaria em dobro.</span></p>}
+          <p className="text-sm text-tinta-fraca">Valor por mês de cada gasto fixo{planejado ? '' : ' (use a média dos últimos 3 meses do DRE)'}. Entram pró-labore, salários e encargos, provisões de 13º e férias, aluguel, contador, sistemas, internet, energia e água. A publicidade aparece só como informação e fica fora da soma: o anúncio entra como percentual de cada canal, na aba Gastos variáveis. Investimentos (computador, móveis, veículo) não entram. Um valor negativo funciona como ajuste, para descontar algo que o DRE ainda não mostra.</p>
           {fixos.map((f, i) => (
             <div key={i} className={`flex items-center gap-2 ${f.dre === DRE_PUBLICIDADE ? 'opacity-60' : ''}`}>
               {f.dre === DRE_PUBLICIDADE && <span className="text-[10px] font-bold bg-rdb-100 text-tinta-fraca rounded px-1.5 py-0.5 whitespace-nowrap">fora da soma</span>}
-              <input className="inp flex-1" value={f.nome} placeholder="Nome do gasto" onChange={e => setFixos(l => l.map((x, k) => (k === i ? { ...x, nome: e.target.value } : x)))} />
+              {planejado && f.dre != null && f.dre !== DRE_PUBLICIDADE && <span className="text-[10px] font-bold bg-rdb-100 text-tinta-fraca rounded px-1.5 py-0.5 whitespace-nowrap">do Farol</span>}
+              <input className="inp flex-1" value={f.nome} placeholder="Nome do gasto" disabled={planejado && f.dre != null} onChange={e => setFixos(l => l.map((x, k) => (k === i ? { ...x, nome: e.target.value } : x)))} />
               <span className="text-sm text-tinta-fraca">R$</span>
-              <input className="inp w-32 text-right" inputMode="decimal" value={f.valor} onChange={e => setFixos(l => l.map((x, k) => (k === i ? { ...x, valor: e.target.value } : x)))} />
-              <button onClick={() => setFixos(l => l.filter((_, k) => k !== i))} className="text-tinta-fraca hover:text-perigo" title="Remover"><Trash2 size={15} /></button>
+              <input className="inp w-32 text-right" inputMode="decimal" value={f.valor} disabled={planejado && f.dre != null} onChange={e => setFixos(l => l.map((x, k) => (k === i ? { ...x, valor: e.target.value } : x)))} />
+              {planejado && f.dre != null ? <span className="w-[15px]" /> : <button onClick={() => setFixos(l => l.filter((_, k) => k !== i))} className="text-tinta-fraca hover:text-perigo" title="Remover"><Trash2 size={15} /></button>}
             </div>
           ))}
           <div className="flex items-center gap-2 pt-3 border-t border-rdb-100">
-            <label className="text-sm flex-1"><strong>Faturamento esperado por mês</strong><span className="block text-xs text-tinta-fraca">O percentual de custo fixo é o total acima dividido por este valor. Deixe em branco para a calculadora usar o faturamento necessário.</span></label>
+            <label className="text-sm flex-1"><strong>Faturamento esperado por mês</strong><span className="block text-xs text-tinta-fraca">O percentual de custo fixo é o total acima dividido por este valor. {planejado ? 'Vem do Farol; se você digitar outro valor aqui, o digitado vale. Deixe em branco para voltar ao do Farol.' : 'Deixe em branco para a calculadora usar o faturamento necessário.'}</span></label>
             <span className="text-sm text-tinta-fraca">R$</span>
             <input className="inp w-32 text-right" inputMode="decimal" value={fatTxt} onChange={e => setFatTxt(e.target.value)} />
             <span className="w-[15px]" />
           </div>
-          {d.dre && <p className="text-xs text-tinta-fraca">Conferência automática com o DRE (lida em {new Date(d.dre.lidoEm).toLocaleDateString('pt-BR')}): gastos fixos sem publicidade {brl(d.dre.fixos)} por mês{d.dre.receita ? <>, faturamento {brl(d.dre.receita)} por mês</> : null}{d.dre.publicidade != null ? <>, publicidade {brl(d.dre.publicidade)} por mês</> : null}, na média dos últimos 3 meses fechados. A calculadora relê o DRE todo dia. O faturamento esperado e o anúncio são o plano de 2027 e só passam a ser comparados com o real quando janeiro de 2027 fechar; os gastos fixos avisam antes, se mudarem mais de 8%.</p>}
+          {d.dre && planejado && <p className="text-xs text-tinta-fraca">Custo fixo planejado no Farol (lido em {new Date(d.dre.lidoEm).toLocaleDateString('pt-BR')}): {brl(d.dre.totalFixo ?? d.dre.fixos)} por mês{d.dre.receita ? <> sobre faturamento de {brl(d.dre.receita)}</> : null}{d.dre.pctFixo != null ? <>, {String(d.dre.pctFixo).replace('.', ',')}% de custo fixo</> : null}. A calculadora relê o Farol todo dia. O anúncio de cada canal também vem do Farol, na aba Gastos variáveis.</p>}
+          {d.dre && !planejado && <p className="text-xs text-tinta-fraca">Conferência automática com o DRE (lida em {new Date(d.dre.lidoEm).toLocaleDateString('pt-BR')}): gastos fixos sem publicidade {brl(d.dre.fixos)} por mês{d.dre.receita ? <>, faturamento {brl(d.dre.receita)} por mês</> : null}{d.dre.publicidade != null ? <>, publicidade {brl(d.dre.publicidade)} por mês</> : null}, na média dos últimos 3 meses fechados. A calculadora relê o DRE todo dia. O faturamento esperado e o anúncio são o plano de 2027 e só passam a ser comparados com o real quando janeiro de 2027 fechar; os gastos fixos avisam antes, se mudarem mais de 8%.</p>}
           <div className="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-rdb-100">
             <div className="flex gap-2">
               <button className="btn-ghost text-xs" onClick={() => setFixos(l => [...l, { nome: '', valor: '0,00' }])}><Plus size={13} /> Adicionar gasto</button>
-              <button className="btn-ghost text-xs" onClick={atualizarPeloDre} disabled={puxando} title="Traz do DRE do Farol a média dos últimos 3 meses fechados">{puxando ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar pelo DRE</button>
+              {!planejado && <button className="btn-ghost text-xs" onClick={atualizarPeloDre} disabled={puxando} title="Traz do DRE do Farol a média dos últimos 3 meses fechados">{puxando ? <Spinner size={13} /> : <RefreshCw size={13} />} Atualizar pelo DRE</button>}
             </div>
             <div className="text-sm">Total: <strong className="text-lg">{brl(totalRascunho)}</strong> por mês{num(fatTxt) ? <> · <strong>{pct(totalRascunho / num(fatTxt)!)}</strong> de custo fixo</> : null}</div>
             <button className="btn-primary" onClick={() => {
@@ -462,7 +467,7 @@ function Calculadora({ onTrancar }: { onTrancar: () => void }) {
               salvar({ fixos: lista, faturamentoEsperado: fat }, 'Gastos fixos salvos. Todos os preços foram recalculados.')
             }}>Salvar gastos fixos</button>
           </div>
-          <p className="text-xs text-tinta-fraca">&quot;Atualizar pelo DRE&quot; troca só as quatro linhas que vêm do DRE do Farol (lojas e canais, compartilhados, publicidade e sem classificação) pela média dos últimos 3 meses fechados. As linhas que você criou, como as provisões e os ajustes, ficam como estão. Nada muda nos preços até você salvar.</p>
+          {!planejado && <p className="text-xs text-tinta-fraca">&quot;Atualizar pelo DRE&quot; troca só as quatro linhas que vêm do DRE do Farol (lojas e canais, compartilhados, publicidade e sem classificação) pela média dos últimos 3 meses fechados. As linhas que você criou, como as provisões e os ajustes, ficam como estão. Nada muda nos preços até você salvar.</p>}
         </div>
       )}
 
