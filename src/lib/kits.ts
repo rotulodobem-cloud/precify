@@ -16,6 +16,9 @@ export function numeroForm(v: unknown): number | null {
   return Number.isFinite(n) ? n : null
 }
 
+/** Granel de verdade: comprado por quilo e com código só numérico. Esse produto entra no kit em gramas, nunca em unidades. */
+export const ehGranel = (sku: string, unidadeCompra: string | null | undefined) => unidadeCompra === 'kg' && /^[0-9]+$/.test(sku.trim())
+
 export interface ComponenteEntrada { skuProduto?: unknown; quantidadeGramas?: unknown; quantidadeUn?: unknown }
 
 export async function montarComponentes(lista: ComponenteEntrada[]) {
@@ -31,6 +34,10 @@ export async function montarComponentes(lista: ComponenteEntrada[]) {
     }
     const produto = await db.produto.findFirst({ where: { skuPrincipal: { equals: sku, mode: 'insensitive' } } })
     if (!produto) throw new ErroKit(404, `O produto ${sku} não está cadastrado em Produtos.`)
+    // 1 unidade de um produto de R$ 40 o quilo entraria como R$ 40: melhor parar e pedir as gramas
+    if (!(gramas && gramas > 0) && ehGranel(produto.skuPrincipal, produto.unidadeCompra)) {
+      throw new ErroKit(400, `${produto.nome} (${produto.skuPrincipal}) é vendido por quilo: informe a quantidade em gramas.`)
+    }
 
     let custo = 0
     if (gramas && produto.custoPorKg) custo = (produto.custoPorKg * gramas) / 1000

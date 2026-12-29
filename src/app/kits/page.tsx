@@ -103,6 +103,11 @@ export default function KitsPage() {
     }
   }
 
+  // granel de verdade (por quilo, código só numérico) entra no kit em gramas
+  const granel = (info?: ProdutoInfo) => !!info && info.unidadeCompra === 'kg' && /^[0-9]+$/.test(info.skuPrincipal.trim())
+  const granelEmUnidades = (comp: { skuProduto: string; quantidadeGramas: string; quantidadeUn: string }) =>
+    granel(produtoInfos[comp.skuProduto]) && !!comp.quantidadeUn && !(parseFloat(comp.quantidadeGramas) > 0)
+
   // Calcular custo do componente em tempo real
   const calcCustoComp = (idx: number) => {
     const comp = componentes[idx]
@@ -116,6 +121,9 @@ export default function KitsPage() {
       custo = info.custoUnitario * parseFloat(comp.quantidadeUn)
     } else if (comp.quantidadeGramas && info.custoAtualizado) {
       custo = (info.custoAtualizado * parseFloat(comp.quantidadeGramas)) / 1000
+    } else if (comp.quantidadeUn && info.custoAtualizado && !granel(info)) {
+      // produto por unidade que ficou cadastrado como kg: vale o custo atualizado, igual ao que o servidor grava
+      custo = info.custoAtualizado * parseFloat(comp.quantidadeUn)
     }
 
     setComponentes(prev => prev.map((c, i) => i === idx ? { ...c, custoUnitario: Math.round(custo * 10000) / 10000 } : c))
@@ -333,9 +341,10 @@ export default function KitsPage() {
                     </div>
                     <div className="flex-1">
                       <label className="lbl">Custo deste componente</label>
-                      <div className={`inp bg-gray-100 font-semibold ${comp.custoUnitario > 0 ? 'text-rdb-800' : 'text-gray-400'}`}>
-                        {comp.custoUnitario > 0 ? brl(comp.custoUnitario) : 'calculado auto'}
+                      <div className={`inp bg-gray-100 font-semibold ${granelEmUnidades(comp) ? 'text-red-600' : comp.custoUnitario > 0 ? 'text-rdb-800' : 'text-gray-400'}`}>
+                        {granelEmUnidades(comp) ? 'informe as gramas' : comp.custoUnitario > 0 ? brl(comp.custoUnitario) : 'calculado auto'}
                       </div>
+                      {granelEmUnidades(comp) && <p className="text-[11px] text-red-600 mt-1">Este produto é vendido por quilo: informe a quantidade em gramas.</p>}
                     </div>
                   </div>
                 </div>
